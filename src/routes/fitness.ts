@@ -3,7 +3,8 @@
 // shown side by side on Nacht (kindle/lib/modules/fitness.mjs).
 //
 // Phone endpoint (Authorization: Bearer FITNESS_TOKEN_<PERSON>):
-//   POST /api/fitness        body: one day per line, "YYYY-MM-DD minutes"
+//   POST /api/fitness        body: "YYYY-MM-DD minutes" per line — one per day, or
+//                            one per workout (lines for the same day add up)
 //                            (a Shortcuts automation; JSON also accepted)
 //                            → a short German confirmation
 //
@@ -86,7 +87,8 @@ export function parseMinutes(body: string): Record<string, number> {
   const out: Record<string, number> = {};
   const put = (date: string, v: unknown) => {
     const n = minutesValue(v);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date)) && n !== null) out[date] = Math.max(out[date] ?? 0, n);
+    // Several lines for one day add up (one per workout, Phase 17); a day's single line is as before.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date)) && n !== null) out[date] = Math.min(1440, (out[date] ?? 0) + n);
   };
   const trimmed = body.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
