@@ -15,6 +15,20 @@ export interface DeviceConfig {
   macAddress: string;
   /** Name of the Worker secret holding this device's token */
   tokenEnvKey: string;
+  /** What the Kindle is, for the admin page (written down by hand; the Kindle doesn't report it) */
+  hardware: DeviceHardware;
+}
+
+export interface DeviceHardware {
+  model: string;
+  /** Only the prefix is on record: it tells the two apart, as they share a case */
+  serialPrefix: string;
+  firmware: string;
+  display: string;
+  /** The framebuffer, portrait, as the Kindle has it */
+  framebuffer: string;
+  ip: string;
+  jailbreak: string;
 }
 
 export const DEVICES: DeviceConfig[] = [
@@ -23,12 +37,30 @@ export const DEVICES: DeviceConfig[] = [
     name: "Matt",
     macAddress: "74:75:48:81:93:FA",
     tokenEnvKey: "DEVICE_TOKEN_KINDLE_01",
+    hardware: {
+      model: "Kindle Paperwhite 3 (7th generation, 2015)",
+      serialPrefix: "G090G1",
+      firmware: "5.13.7",
+      display: "6″ E Ink Carta, 300 ppi, 16 grays",
+      framebuffer: "1072 × 1448, 8 bpp",
+      ip: "192.168.0.93",
+      jailbreak: "WinterBreak 2",
+    },
   },
   {
     id: "kindle_02",
     name: "Fiona",
     macAddress: "00:BB:3A:9A:2B:24",
     tokenEnvKey: "DEVICE_TOKEN_KINDLE_02",
+    hardware: {
+      model: "Kindle Paperwhite 2 (6th generation, 2013)",
+      serialPrefix: "90D4",
+      firmware: "5.12.2.1.1",
+      display: "6″ E Ink Carta, 212 ppi, 16 grays",
+      framebuffer: "758 × 1024, 8 bpp (rows padded to 768)",
+      ip: "192.168.0.198",
+      jailbreak: "WinterBreak 2",
+    },
   },
 ];
 

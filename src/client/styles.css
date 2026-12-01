@@ -1,7 +1,10 @@
 /* ============================================================
-   bildergram Admin SPA — Styles (Phase 7)
-   Quiet, high-contrast UI to match the e-ink screens. Works at
-   phone width; follows the system light/dark setting.
+   bildergram Admin SPA — Styles (Phase 7; side nav and a sage and
+   forest palette after rollups.com, admin cleanup)
+   Cream on forest green: the side nav and the page share one
+   background, split by a very faint rule; a tight grotesk (Geist) with
+   uppercase mono labels (Geist Mono) and small corners. Works at phone
+   width, where the nav becomes a top bar; the same in light and dark mode.
    ============================================================ */
 
 *,
@@ -13,67 +16,485 @@
 }
 
 :root {
-  --bg: #f4f3f0;
-  --surface: #ffffff;
-  --text: #1a1a18;
-  --muted: #6b6860;
-  --border: #dedbd4;
-  --accent: #1a1a18;
-  --accent-text: #ffffff;
-  --ok: #2f6b3f;
-  --error: #b3261e;
-  --radius: 10px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #18181a;
-    --surface: #222225;
-    --text: #ecebe8;
-    --muted: #a09d97;
-    --border: #38383d;
-    --accent: #ecebe8;
-    --accent-text: #18181a;
-    --ok: #82c895;
-    --error: #f2928a;
-  }
+  color-scheme: dark;
+  --bg: #0f1c12;
+  --surface: rgba(228, 234, 200, 0.035);
+  --field: rgba(0, 0, 0, 0.16);
+  --text: #e4eac8;
+  --muted: #a8b096;
+  --faint: #7f8a6a;
+  --border: rgba(228, 234, 200, 0.12);
+  --rule: rgba(228, 234, 200, 0.06);
+  --accent: #e4eac8;
+  --accent-text: #0f1c12;
+  --tint: rgba(228, 234, 200, 0.08);
+  --nav-bg: var(--bg);
+  --nav-text: #e4eac8;
+  --nav-muted: #989e7b;
+  --nav-hover: rgba(228, 234, 200, 0.08);
+  --ok: #9cc98f;
+  --error: #f2928a;
+  --radius: 6px;
+  --radius-sm: 3px;
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 body {
-  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font: 15px/1.55 var(--sans);
+  letter-spacing: -0.01em;
   background: var(--bg);
   color: var(--text);
   min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
 }
 
-main {
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 24px 16px 48px;
+/* ---------- Shell: side nav beside the page ---------- */
+
+.shell {
+  --nav-w: 232px;
+  /* The preview panel: 60% of the room beside the nav. */
+  --peek-w: calc((100vw - var(--nav-w)) * 0.6);
   display: grid;
-  gap: 16px;
+  grid-template-columns: var(--nav-w) minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.sidenav {
+  position: sticky;
+  z-index: 2; /* over the screen panel */
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 24px 16px;
+  background: var(--nav-bg);
+  color: var(--nav-text);
+}
+
+/* The wordmark: the logo, then BLDRGRM in the mono, set wide. */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--nav-text);
+  text-decoration: none;
+  font: 500 15px/1 var(--mono);
+  letter-spacing: 0.14em;
+  padding: 0 8px;
+}
+
+.brand-mark {
+  flex: none;
+}
+
+/* The logo's tiles refit while it's hovered: tweened in main.ts (bindLogo). */
+
+.nav-group {
+  display: grid;
+  gap: 0;
+}
+
+/* A device's tablet icon, at the right end of its link, in the link's color. */
+.nav-icon {
+  align-self: center;
+  margin-left: auto;
+  flex: none;
+}
+
+/* The Kindles sit close together under their heading. */
+.nav-group .nav-link {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+/*
+ * The nav's anatomy, three styles:
+ *   label  — the "Kindles" heading and the link numbers (small mono caps)
+ *   link   — Matt, Fiona, Design
+ *   button — Add photos, Forget token
+ */
+
+.nav-heading,
+.nav-num {
+  font: 400 11px/1.3 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--nav-muted);
+}
+
+.nav-heading {
+  padding: 0 8px 6px;
+  margin: 0;
+}
+
+/* Links have no background: the current page is in full cream, the others muted until hovered. */
+.nav-link {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--nav-muted);
+  text-decoration: none;
+  /* No right padding: the icons line up with the buttons' right edge. */
+  padding: 7px 0 7px 8px;
+}
+
+.nav-link:hover,
+.nav-link[aria-current="page"] {
+  color: var(--nav-text);
+}
+
+.nav-link[aria-current="page"] .nav-num {
+  color: var(--nav-text);
+}
+
+/*
+ * The screen panel: on a Kindle's page, its screen and details sit at the
+ * right, and the page beside the nav makes room for them.
+ */
+.peek {
+  position: fixed;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  width: var(--peek-w);
+  height: 100vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  /* Level with the page frame's top; no left padding, so the page frame sits just the frame gap away. */
+  padding: var(--frame-gap) 24px 32px 0;
+  background: var(--bg);
+  display: none;
+}
+
+.peeking .peek {
+  display: grid;
+}
+
+/* The panel's Rendering… or error message (not the text inside it once it's drawn). */
+.peek .preview > p {
+  padding: 40px 0;
+  text-align: center;
+}
+
+/*
+ * The Paperwhite as a faint line drawing around the preview. The bezels
+ * are drawn tighter than the real ones (13–28 mm) so the screen fills more
+ * of the panel; the left one, the bottom of the Kindle, stays the widest.
+ * Padding percentages are of the drawing's width.
+ */
+.peek .kindle {
+  position: relative;
+  padding: 2.6% 3.6% 2.6% 5.6%;
+  border: 1.5px solid rgba(228, 234, 200, 0.2);
+  border-radius: 2.6% / 3.6%;
+}
+
+.peek .kindle img {
+  border: 1px solid rgba(228, 234, 200, 0.14);
+  border-radius: 6px;
+}
+
+/* The power button, a short bump on the bottom edge (the left in landscape), off centre. */
+.kindle-button {
+  position: absolute;
+  left: -4.5px;
+  top: 58%;
+  width: 3px;
+  height: 9%;
+  border: 1.5px solid rgba(228, 234, 200, 0.2);
+  border-right: 0;
+  border-radius: 2px 0 0 2px;
+}
+
+/*
+ * Under the drawing: the device and its status in two columns that share
+ * rows (a subgrid), so the rules line up across them. Status's Screen row
+ * spans three Device rows, which puts Checks in level with IP address.
+ */
+.peek .specs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(9, auto);
+  column-gap: 24px;
+  margin-top: 18px;
+}
+
+.peek .specs section {
+  grid-row: 1 / -1;
+  display: grid;
+  grid-template-rows: subgrid;
+  align-content: start;
+}
+
+.peek .specs .facts {
+  display: contents;
+}
+
+.peek .specs .span-3 {
+  grid-row: span 3;
+}
+
+.peek .specs h2 {
+  margin-bottom: 4px;
+}
+
+.peek .specs .facts div {
+  grid-template-columns: 1fr;
+  align-content: start; /* a value stays under its label when the row beside it is taller */
+  gap: 0;
+  font-size: 13px;
+}
+
+.peek .specs .facts dt {
+  line-height: 1.6;
+}
+
+/*
+ * Exit dashboard, the last row of the panel's Status column (main.ts
+ * exitHtml): headed like Device and Status, a short explainer, and the
+ * button at the right.
+ */
+.peek .specs .facts .exit-row dt {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  margin-top: 6px;
+}
+
+/* (As specific as the fact-row rule it sits inside, which would otherwise make it one column.) */
+.peek .specs .facts .device-exit {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 2px 0;
+  border: 0;
+}
+
+.device-exit p {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.device-exit button {
+  flex: none;
+  margin-left: auto;
+  padding: 7px 10px;
+  font-size: 11px;
+}
+
+.device-exit #exit-msg:empty {
+  display: none;
+}
+
+/* A screen's cards, numbered in the order they read from the right (the panel, and under the screen select). */
+.cards {
+  margin: 2px 0 0;
+  padding-left: 0;
+  list-style: none;
+  counter-reset: card;
+}
+
+.cards li {
+  counter-increment: card;
+  display: flex;
+  align-items: baseline; /* the number sits on the card name's baseline */
+  gap: 8px;
+}
+
+.cards li::before {
+  content: counter(card, decimal-leading-zero);
+  font: 400 11px var(--mono);
+  color: var(--faint);
+}
+
+.shell.peeking > main {
+  margin-right: calc(var(--peek-w) + var(--frame-gap));
+}
+
+.nav-button {
+  display: block;
+  width: 100%;
+  text-align: center;
+  text-decoration: none;
+  font: 500 12px/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  /* Secondary: an outline in the nav's cream, no fill. */
+  background: transparent;
+  color: var(--nav-text);
+  box-shadow: inset 0 0 0 1px var(--nav-muted);
+}
+
+.nav-button:hover {
+  background: var(--nav-hover);
+  box-shadow: inset 0 0 0 1px var(--nav-text);
+  filter: none;
+}
+
+.nav-button[aria-current="page"] {
+  background: var(--nav-hover);
+  box-shadow: inset 0 0 0 1px var(--nav-text);
+}
+
+/* Forget token over Design, at the bottom of the nav. */
+.nav-foot {
+  margin-top: auto;
+  display: grid;
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+
+  .sidenav {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .brand {
+    width: 100%;
+    padding: 0;
+  }
+
+  .nav-group {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .nav-heading {
+    padding: 0 8px 0 0;
+  }
+
+  .nav-button {
+    width: auto;
+    padding: 9px 12px;
+  }
+
+  .nav-foot {
+    margin: 0 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .peek {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 20px 16px 0;
+    border: 0;
+    display: none;
+  }
+
+  .peeking .peek {
+    display: grid;
+  }
+
+  .shell.peeking > main {
+    margin-right: var(--frame-gap);
+  }
+}
+
+/* ---------- Page ---------- */
+
+/*
+ * The page content sits in a rounded frame. Its title, in the meta style
+ * (the nav's small mono caps), is centred on the frame's top line, which
+ * runs through the middle of the word with a small gap at each end.
+ */
+.shell {
+  --frame-gap: 20px;
+  --frame-pad: 32px;
+}
+
+.shell > main {
+  position: relative;
+  min-width: 0;
+  max-width: 1240px;
+  min-height: calc(100vh - 2 * var(--frame-gap));
+  margin: var(--frame-gap);
+  padding: 0 var(--frame-pad);
+  /* A column, so the Save bar can sit at the foot of the frame. */
+  display: flex;
+  flex-direction: column;
+  /* Bands stack their two columns when the page is narrow (the preview open, a phone). */
+  container-type: inline-size;
+  align-content: start;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.shell > main > .top {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 0 6px;
+  background: var(--bg);
+}
+
+.shell > main > .top h1 {
+  font: 400 12px/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 main.narrow {
   max-width: 420px;
+  margin: 0 auto;
   padding-top: 15vh;
 }
 
+@media (max-width: 720px) {
+  .shell {
+    --frame-gap: 10px;
+    --frame-pad: 14px;
+  }
+
+  .shell > main {
+    min-height: 0;
+  }
+}
+
 h1 {
-  font-size: 24px;
-  letter-spacing: -0.01em;
+  font-size: 32px;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
 }
 
 h2 {
-  font-size: 15px;
+  font: 400 12px/1.3 var(--mono);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   color: var(--muted);
-  margin: 4px 0 10px;
+  margin: 2px 0 6px;
 }
 
 .card h2:not(:first-child) {
   margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
 }
 
 .top,
@@ -85,40 +506,142 @@ h2 {
   flex-wrap: wrap;
 }
 
+
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 18px;
+  padding: 20px;
   display: grid;
   gap: 10px;
 }
 
+/*
+ * Bands (after rollups.com): a section laid out across the page, a head
+ * column (meta label, title, what it's for) ruled off from the contents.
+ * Rules run from one side of the frame to the other, under every band.
+ */
+.band {
+  display: grid;
+  grid-template-columns: minmax(220px, 32%) minmax(0, 1fr);
+  margin: 0 calc(-1 * var(--frame-pad));
+  border-bottom: 1px solid var(--border);
+}
+
+.band[hidden] {
+  display: none;
+}
+
+.band-head,
+.band-body {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 28px var(--frame-pad);
+}
+
+.band-head {
+  border-right: 1px solid var(--border);
+}
+
+.band-head h2 {
+  margin: 0;
+}
+
+.band-desc {
+  font-size: 14px;
+  color: var(--muted);
+  max-width: 34ch;
+}
+
+.band-body > .actions {
+  margin-top: 0;
+}
+
+/*
+ * The one Save (a Kindle's settings and the exercise goals): at the foot of
+ * the page frame, staying in view at the bottom of the window while the
+ * page scrolls. Its top line is a shadow, so it lands on the last band's
+ * rule instead of doubling it.
+ */
+.savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: auto calc(-1 * var(--frame-pad)) 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px var(--frame-pad);
+  background: var(--bg);
+  box-shadow: 0 -1px 0 var(--border);
+  border-radius: 0 0 13px 13px;
+}
+
+.savebar #save {
+  margin-left: auto;
+  flex: none;
+}
+
+@container (max-width: 640px) {
+  .band {
+    grid-template-columns: 1fr;
+  }
+
+  .band-head {
+    border-right: 0;
+    padding-bottom: 0;
+  }
+
+  .band-body {
+    padding-top: 20px;
+  }
+}
+
+/*
+ * Inside the page frame the modules are open: no fill or border, just a
+ * thin line between them that runs from one side of the frame to the other.
+ */
+.shell > main .card {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  margin: 0 calc(-1 * var(--frame-pad));
+  padding: 28px var(--frame-pad);
+}
+
+.shell > main .card:not(:last-child) {
+  border-bottom: 1px solid var(--border);
+}
+
 .muted {
   color: var(--muted);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .error {
   color: var(--error);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .ok {
   color: var(--ok);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 code,
 pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0;
 }
 
 pre {
-  background: var(--bg);
+  background: var(--field);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 10px;
   margin-top: 8px;
   overflow-x: auto;
@@ -128,24 +651,28 @@ pre {
 
 summary {
   cursor: pointer;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--muted);
 }
 
 .facts {
   display: grid;
-  gap: 6px;
+  gap: 0;
 }
 
 .facts div {
   display: grid;
   grid-template-columns: minmax(120px, 34%) 1fr;
   gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .facts dt {
+  font: 400 11px/2 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--muted);
-  font-size: 14px;
 }
 
 input,
@@ -153,33 +680,61 @@ select,
 button {
   font: inherit;
   color: inherit;
+  letter-spacing: inherit;
 }
 
 input[type="password"],
 input[type="time"],
+input[type="text"],
+input[type="number"],
 select {
-  background: var(--bg);
+  background: var(--field);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 7px 9px;
   min-width: 0;
+}
+
+input:focus-visible,
+select:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input[type="checkbox"],
+input[type="range"] {
+  accent-color: var(--accent);
 }
 
 button {
   background: var(--accent);
   color: var(--accent-text);
   border: 1px solid var(--accent);
-  border-radius: 6px;
-  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  padding: 9px 16px;
+  font: 500 12px/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   cursor: pointer;
   justify-self: start;
+}
+
+button:hover {
+  filter: brightness(1.12);
 }
 
 button.ghost {
   background: transparent;
   color: var(--text);
   border-color: var(--border);
-  padding: 6px 12px;
+  padding: 8px 12px;
+}
+
+button.ghost:hover {
+  background: var(--tint);
+  filter: none;
 }
 
 button:disabled {
@@ -199,7 +754,7 @@ button:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .actions {
@@ -215,7 +770,7 @@ button:disabled {
   width: 100%;
   height: auto;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: #fff;
 }
 
@@ -226,7 +781,7 @@ button:disabled {
   }
 }
 
-/* Phase 9: battery chart, preview tabs, interval input */
+/* Phase 9: battery chart */
 
 .chart {
   margin: 4px 0 0;
@@ -236,15 +791,15 @@ button:disabled {
   display: block;
   width: 100%;
   height: 120px;
-  background: var(--bg);
+  background: var(--field);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .chart .line {
   fill: none;
-  stroke: var(--text);
-  stroke-width: 2.5;
+  stroke: var(--accent);
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 
@@ -263,52 +818,22 @@ button:disabled {
   margin-top: 6px;
 }
 
-.tabs {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.tab {
-  background: transparent;
-  color: var(--text);
-  border-color: var(--border);
-  padding: 5px 12px;
-}
-
-.tab[aria-selected="true"] {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-color: var(--accent);
-}
-
 input[type="number"] {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 7px 9px;
   width: 5.5em;
 }
 
 /* Phase 11: film list */
 
-input[type="text"] {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 7px 9px;
-  min-width: 0;
-}
-
 .film-list {
   list-style: none;
   display: grid;
-  gap: 4px;
+  gap: 2px;
   max-height: 420px;
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
+  background: var(--field);
 }
 
 .film-list li {
@@ -318,71 +843,139 @@ input[type="text"] {
   flex-wrap: wrap;
 }
 
+/* Letterboxd under the film list: the username and Exclude watched films on one line. */
+.letterboxd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 24px;
+  margin-top: 4px;
+}
+
+.letterboxd #lbx-user {
+  width: 9em;
+}
+
+/* Letterboxd's dots decal as the username's label. */
+.lbx-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lbx-decal {
+  flex: none;
+}
+
+.lbx-decal .lbx-paper {
+  fill: var(--nav-muted);
+}
+
 .film-title {
   font-weight: 500;
 }
 
 .badge {
-  font-size: 12px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-text);
+  font: 400 10px/1.6 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0 6px;
+  border-radius: 2px;
+  background: var(--tint);
+  color: var(--accent);
 }
 
-/* Phase 12: fitness */
+/* An empty state (no check-in yet): centred, a label over a short line of explanation. */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 0;
+  text-align: center;
+}
+
+.empty p {
+  max-width: 36ch;
+}
+
+/* Body Moving (Phase 12; main.ts fitnessHtml): the periods side by side, then the facts. */
+
+.meta {
+  font: 400 11px/1.3 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
 
 .person {
   display: grid;
-  gap: 6px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
+  gap: 20px;
 }
 
-.person input[type="number"] {
-  width: 6em;
+.person + .person {
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.periods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+
+.period {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.period-value {
+  font-size: 22px;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.period-value .muted {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.goal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.goal input[type="number"] {
+  width: 100%;
+  max-width: 7em;
+  min-width: 0;
+  color: var(--text);
+}
+
+.person .facts div {
+  grid-template-columns: 120px 1fr;
+}
+
+.person .facts div:last-child {
+  border-bottom: 0;
 }
 
 .person pre.log {
   max-height: 160px;
 }
 
-.goals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  align-items: center;
-}
-
-/* ---------- Views and the Design view (Phase 16) ---------- */
-
-.views {
-  display: flex;
-  gap: 4px;
-}
-
-.view {
-  color: var(--text);
-  text-decoration: none;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 12px;
-  font-size: 14px;
-}
-
-.view.active {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-color: var(--accent);
-}
+/* ---------- The Design view (Phase 16) ---------- */
 
 #design {
   display: grid;
-  gap: 16px;
 }
 
 .card h3 {
   font-size: 15px;
+  font-weight: 500;
   margin-top: 10px;
 }
 
@@ -393,28 +986,30 @@ input[type="text"] {
 .table-wrap table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .table-wrap th,
 .table-wrap td {
   text-align: left;
   vertical-align: top;
-  padding: 6px 10px 6px 0;
+  padding: 7px 10px 7px 0;
   border-bottom: 1px solid var(--border);
 }
 
 .table-wrap th {
+  font: 400 11px/1.3 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--muted);
-  font-weight: 600;
 }
 
 .sw {
   display: inline-block;
   width: 14px;
   height: 14px;
-  border: 1px solid var(--muted);
-  border-radius: 3px;
+  border: 1px solid var(--faint);
+  border-radius: 2px;
   margin-right: 6px;
   vertical-align: -2px;
 }
@@ -425,13 +1020,13 @@ input[type="text"] {
 }
 
 .specimen figcaption {
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .specimen .preview {
   width: 100%;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: #fff;
   display: grid;
   place-items: center;
@@ -439,10 +1034,81 @@ input[type="text"] {
 
 .specimen .preview img {
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
+}
+
+/* The Add a photo modal (main.ts photoDialogHtml). */
+.modal {
+  margin: auto;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.modal::backdrop {
+  background: rgba(5, 10, 6, 0.72);
+}
+
+.modal-inner {
+  display: grid;
+  gap: 14px;
+  padding: 20px 24px 24px;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-head h2 {
+  margin: 0;
+}
+
+.modal .band-desc {
+  max-width: none;
+}
+
+.photo-edit {
+  display: grid;
+  gap: 8px;
+}
+
+.photo-edit[hidden] {
+  display: none;
+}
+
+.modal .photo-preview {
+  max-width: 100%;
+  margin: 0 0 4px;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.modal-foot #photo-upload {
+  margin-left: auto;
+}
+
+.band-action {
+  margin-top: 6px;
 }
 
 /* Photos (Phase 17): the prepared tile and the list of uploads. */
+#fotos {
+  display: grid;
+}
+
 .photo-preview {
   display: block;
   width: 100%;
@@ -451,9 +1117,10 @@ input[type="text"] {
   aspect-ratio: 468 / 344;
   margin: 12px 0;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   image-rendering: pixelated;
 }
+
 .photos {
   list-style: none;
   padding: 0;
@@ -461,19 +1128,22 @@ input[type="text"] {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 16px;
 }
+
 .photos li {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
   align-items: baseline;
 }
+
 .photo-thumb {
   width: 100%;
   aspect-ratio: 468 / 344;
-  border-radius: 10px;
+  border-radius: var(--radius);
   overflow: hidden;
   background: var(--border);
 }
+
 .photo-thumb img {
   display: block;
   width: 100%;

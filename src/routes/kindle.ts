@@ -30,8 +30,18 @@ import { photoFor } from "./photos";
 
 /** The screens kindle/lib/screens.mjs defines (ids, German names, what they show). */
 export const SCREENS = {
-  matt: { name: "Matt", shows: "Date, Feld gauge, a photo, Kino tonight, Matt's exercise rings, word of the day" },
-  fiona: { name: "Fiona", shows: "Date, word of the day, weather, Fiona's exercise rings, Fondfolio (mock-up), the moon" },
+  // For the admin page (keep in step with kindle/lib/screens.mjs): `cards`, the screen's tiles read from the
+  // right as on the Kindle; `modules`, the modules on it, so the page shows only the settings that apply.
+  matt: {
+    name: "Matt",
+    cards: ["Matt's exercise rings", "Phrase of the day", "Kino tonight (full column)", "Date, with day and week", "Tempelhofer Feld gauge", "Photo"],
+    modules: ["fitness", "wort", "kino", "datum", "tempelhof", "foto"],
+  },
+  fiona: {
+    name: "Fiona",
+    cards: ["Fiona's exercise rings", "Fondfolio orders this month", "Weather", "Date, with day and week", "Phrase of the day", "Moon phases"],
+    modules: ["fitness", "fondfolio", "wetter", "datum", "wort", "mond"],
+  },
 } as const;
 export type Screen = keyof typeof SCREENS;
 
@@ -291,7 +301,7 @@ export async function handleKindleAdmin(request: Request, env: AppEnv): Promise<
     return Response.json(
       {
         device: id,
-        devices: DEVICES.map((d) => ({ id: d.id, name: d.name })),
+        devices: DEVICES.map((d) => ({ id: d.id, name: d.name, mac: d.macAddress, hardware: d.hardware })),
         config: await readConfig(env, id),
         status: await readJson<KindleStatus>(env, statusKey(id)),
         cinemas: YORCK_CINEMAS,

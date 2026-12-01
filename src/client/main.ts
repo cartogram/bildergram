@@ -1,19 +1,25 @@
 // ============================================================
 // Admin SPA — Kindle dashboards (Phase 9–10; one screen each, Phase 15;
-// Design, Phase 16)
-// For each Kindle: shows its last check-in and battery history, edits
-// its screen, check-in interval and cinemas, and previews the screen at
-// its size. The Design view (#design) shows the tile design: tokens and
-// every card, rendered by the renderer (kindle/lib/specimens.mjs). For both: the weekly exercise goals and each iPhone's
-// last sync (Phase 12). Talks to /api/admin/* with the admin token (asked
-// for once and kept in this browser's localStorage).
+// Design, Phase 16; the side nav, bands and screen panel, Phase 18)
+// A side nav (Devices, Add photos, Forget token, Design) beside the page.
+// A Kindle's page edits its screen, check-in interval, cinemas and its
+// person's exercise goals, with one Save, and shows its screen at its size
+// beside it with the device's details, status and Exit dashboard. Photos
+// (#fotos) is the Foto tile's library, with Add a photo in a modal. The
+// Design view (#design) shows the tile design: tokens and every card,
+// rendered by the renderer (kindle/lib/specimens.mjs). Talks to
+// /api/admin/* with the admin token (asked for once and kept in this
+// browser's localStorage).
 // ============================================================
 
 import "./styles.css";
 
 interface ScreenInfo {
   name: string;
-  shows: string;
+  /** The screen's tiles, read from the right as on the Kindle. */
+  cards: string[];
+  /** The modules on the screen (kindle/lib/modules), for showing only the settings that apply. */
+  modules: string[];
 }
 
 interface KindleConfig {
@@ -55,9 +61,26 @@ interface FilmInfo {
   seen: boolean;
 }
 
+interface DeviceHardware {
+  model: string;
+  serialPrefix: string;
+  firmware: string;
+  display: string;
+  framebuffer: string;
+  ip: string;
+  jailbreak: string;
+}
+
+interface DeviceInfo {
+  id: string;
+  name: string;
+  mac?: string;
+  hardware?: DeviceHardware;
+}
+
 interface AdminState {
   device: string;
-  devices: { id: string; name: string }[];
+  devices: DeviceInfo[];
   config: KindleConfig;
   status: KindleStatus | null;
   cinemas: Record<string, string>;
@@ -68,8 +91,6 @@ const TOKEN_KEY = "bildergram-admin-token";
 const DEVICE_KEY = "bildergram-admin-device";
 const app = document.getElementById("app")!;
 let draft: KindleConfig | null = null;
-let previewUrl: string | null = null;
-let previewScreen: string | null = null;
 
 // ------------------------------------------------------------------
 // Helpers
@@ -153,6 +174,294 @@ function ago(iso: string): string {
 // Views
 // ------------------------------------------------------------------
 
+/** The Kindles in the side nav; replaced by the hub's list once a Kindle page loads. */
+let devices: DeviceInfo[] = [
+  { id: "kindle_01", name: "Matt" },
+  { id: "kindle_02", name: "Fiona" },
+];
+
+const deviceSlug = (d: { name: string }) => d.name.toLowerCase();
+
+/**
+ * The mark beside BLDRGRM: a Kindle in landscape with the dashboard's 3 × 3
+ * tiles inside, in two of the panel's grays, drawn on Lucide's 24 grid with
+ * its 1.5 stroke to sit with the nav's icons. At rest the tiles are laid out
+ * like Matt's screen; while the logo is hovered they keep refitting through
+ * other layouts of the grid (`LOGO_LAYOUTS`), and settle back when it isn't.
+ */
+type TileSpan = [col: number, row: number, cols: number, rows: number];
+
+/** Six tiles per layout, in the same order, so each tile moves to its new place. */
+const LOGO_LAYOUTS: TileSpan[][] = [
+  // Matt: three small tiles, the Kino column, a tall tile over a small one.
+  [[0, 0, 1, 1], [0, 1, 1, 1], [0, 2, 1, 1], [1, 0, 1, 3], [2, 0, 1, 2], [2, 2, 1, 1]],
+  // Fiona: the column shortens to the weather, the moon strip across the bottom left.
+  [[0, 0, 1, 1], [0, 1, 1, 1], [0, 2, 2, 1], [1, 0, 1, 2], [2, 0, 1, 2], [2, 2, 1, 1]],
+  // A wide tile across the top, tall ones down both sides.
+  [[0, 0, 2, 1], [2, 0, 1, 1], [0, 1, 1, 2], [1, 1, 1, 1], [2, 1, 1, 2], [1, 2, 1, 1]],
+  // One large tile, small ones around it.
+  [[0, 0, 2, 2], [2, 0, 1, 1], [2, 1, 1, 1], [0, 2, 1, 1], [1, 2, 1, 1], [2, 2, 1, 1]],
+  // A full column on the right; on the left a wide tile between two pairs of small ones.
+  [[0, 0, 1, 1], [1, 0, 1, 1], [0, 1, 2, 1], [0, 2, 1, 1], [2, 0, 1, 3], [1, 2, 1, 1]],
+];
+
+/** A span's rectangle in the logo's 24 grid: tiles 4.2 × 3.2, 1.2 and 0.7 apart. */
+const tileRect = ([c, r, cs, rs]: TileSpan) => ({ x: 4.5 + 5.4 * c, y: 6.5 + 3.9 * r, width: 4.2 + 5.4 * (cs - 1), height: 3.2 + 3.9 * (rs - 1) });
+
+/** Tiles 1 and 5 are solid; the others a lighter gray. */
+const LOGO = `<svg class="brand-mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+  <rect x="1.75" y="3.75" width="20.5" height="16.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <g fill="currentColor">${LOGO_LAYOUTS[0]
+    .map((span, i) => {
+      const r = tileRect(span);
+      return `<rect class="tile" x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" rx="0.6"${i === 0 || i === 4 ? "" : ' opacity="0.5"'}/>`;
+    })
+    .join("")}</g>
+</svg>`;
+
+let logoTimer: number | undefined;
+let logoFrame = 0;
+
+/**
+ * While the logo is hovered (or focused), refit its tiles every 0.9 s, and
+ * back to Matt's layout after. Each move is tweened here, on the attributes,
+ * rather than with CSS transitions on x/y, which not every browser animates.
+ */
+function bindLogo(): void {
+  const brand = document.querySelector<HTMLElement>(".brand");
+  const tiles = [...document.querySelectorAll<SVGRectElement>(".brand-mark .tile")];
+  if (!brand || !tiles.length) return;
+  const KEYS = ["x", "y", "width", "height"] as const;
+  const show = (layout: TileSpan[]) => {
+    cancelAnimationFrame(logoFrame);
+    // With Reduce motion on, the tiles still refit, but jump rather than glide.
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const from = tiles.map((t) => KEYS.map((k) => Number(t.getAttribute(k))));
+    const to = layout.map((span) => { const r = tileRect(span); return KEYS.map((k) => r[k]); });
+    const t0 = performance.now();
+    const frame = (now: number) => {
+      const p = still ? 1 : Math.min(1, (now - t0) / 350);
+      const e = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2; // ease in-out
+      tiles.forEach((t, i) => KEYS.forEach((k, j) => t.setAttribute(k, (from[i][j] + (to[i][j] - from[i][j]) * e).toFixed(2))));
+      if (p < 1) logoFrame = requestAnimationFrame(frame);
+    };
+    logoFrame = requestAnimationFrame(frame);
+  };
+  const start = () => {
+    if (logoTimer !== undefined) return;
+    let step = 0;
+    const next = () => show(LOGO_LAYOUTS[(step = (step + 1) % LOGO_LAYOUTS.length)]);
+    next();
+    logoTimer = window.setInterval(next, 900);
+  };
+  const stop = () => {
+    window.clearInterval(logoTimer);
+    logoTimer = undefined;
+    show(LOGO_LAYOUTS[0]);
+  };
+  brand.addEventListener("mouseenter", start);
+  brand.addEventListener("focus", start);
+  brand.addEventListener("mouseleave", stop);
+  brand.addEventListener("blur", stop);
+}
+
+/** Lucide's layout-dashboard, at the right of Design in the nav. */
+const DESIGN_ICON = `<svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>`;
+
+/** Lucide's book, at the right of each device in the nav. */
+const DEVICE_ICON = `<svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>`;
+
+/**
+ * Every signed-in view: the side nav (Kindles, Add photos, and Design at the
+ * bottom) beside the page. `active` is a device id, "fotos" or "design".
+ */
+function layout(active: string, title: string, body: string): string {
+  const current = (on: boolean) => (on ? ' aria-current="page"' : "");
+  return `
+    <div class="shell${peekDevice ? " peeking" : ""}">
+      <aside class="sidenav">
+        <a class="brand" href="#" aria-label="Bildergram">${LOGO}<span>BLDRGRM</span></a>
+        <nav class="nav-group" aria-label="Devices">
+          <h2 class="nav-heading">Devices</h2>
+          ${devices.map((d, i) => `<a class="nav-link" href="#${escapeHtml(deviceSlug(d))}"${current(d.id === active)}><span class="nav-num">${String(i + 1).padStart(2, "0")}</span>${escapeHtml(d.name)}${DEVICE_ICON}</a>`).join("")}
+        </nav>
+        <button type="button" class="nav-button" data-add-photo>Add photos</button>
+        <div class="nav-foot">
+          <button type="button" class="nav-button" id="logout">Forget token</button>
+          <a class="nav-link" href="#design"${current(active === "design")}>Design${DESIGN_ICON}</a>
+        </div>
+      </aside>
+      <section class="peek" id="peek" aria-label="Screen preview"${peekDevice ? "" : " inert"}>
+        <div class="preview" id="peek-body"></div>
+      </section>
+      <main>
+        <header class="top">
+          <h1>${escapeHtml(title)}</h1>
+        </header>
+        ${body}
+      </main>
+    </div>
+    ${photoDialogHtml()}`;
+}
+
+/** The Kindle whose screen the panel beside the nav shows: the Kindle's page always has it out; null on Photos and Design. */
+let peekDevice: string | null = null;
+/** The rendered screen, kept while that Kindle's page is showing so a redraw of the page doesn't render it again. */
+let peekUrl: string | null = null;
+let peekUrlDevice: string | null = null;
+let peekState: AdminState | null = null;
+/** The Kindle whose screen is being rendered for the panel, so it's rendered once. */
+let peekLoading: string | null = null;
+
+/**
+ * The rendered screen inside a line drawing of the Paperwhite around it, held
+ * in landscape: the screens are rotated counter-clockwise onto the panel, so
+ * the wider bottom bezel, with the power button on its edge, is on the left.
+ */
+function kindleFrame(name: string): string {
+  return `<div class="kindle"><span class="kindle-button" aria-hidden="true"></span>
+    <img src="${peekUrl}" alt="${escapeHtml(name)}'s screen as the Kindle shows it now" width="1448" height="1072"></div>
+    ${peekState ? deviceInfoHtml(peekState) : ""}`;
+}
+
+/** Under the drawing: the Kindle's hardware (from the hub's registry) and how it's doing (from its last check-in). */
+function deviceInfoHtml(state: AdminState): string {
+  const d = state.devices.find((x) => x.id === state.device);
+  const h = d?.hardware;
+  const s = state.status;
+  const row = (label: string, value: string, cls = "") => `<div${cls ? ` class="${cls}"` : ""}><dt>${label}</dt><dd>${value}</dd></div>`;
+  const hardware = h
+    ? [
+        row("Model", escapeHtml(h.model)),
+        row("Serial", `<code>${escapeHtml(h.serialPrefix)}…</code> <span class="muted">prefix only</span>`),
+        row("Firmware", `<code>${escapeHtml(h.firmware)}</code>`),
+        row("Display", escapeHtml(h.display)),
+        row("Framebuffer", escapeHtml(h.framebuffer)),
+        row("Wi-Fi MAC", `<code>${escapeHtml(d?.mac || "not set")}</code>`),
+        row("IP address", `<code>${escapeHtml(h.ip)}</code>`),
+        row("Jailbreak", escapeHtml(h.jailbreak)),
+      ].join("")
+    : "";
+  const info = state.screens[state.config.screen];
+  const screen = `${escapeHtml(info?.name ?? state.config.screen)}${info?.cards.length
+    ? `<ol class="cards">${cardsHtml(info)}</ol>`
+    : ""}`;
+  const status = [
+    row("Battery", s ? `${s.battery ?? "?"}%${s.charging ? " · charging" : ""}` : "—"),
+    row("Last check-in", s ? `${escapeHtml(ago(s.checkedInAt))} <span class="muted">${escapeHtml(berlinTime(s.checkedInAt))}, ${escapeHtml(s.reason || "?")}</span>` : "not yet"),
+    row("Dashboard", s?.version ? `<code>${escapeHtml(s.version)}</code>` : "—"),
+    // Spans three of the Device rows, so Checks in lines up with IP address.
+    row("Screen", screen, "span-3"),
+    row("Checks in", `every ${state.config.checkinMinutes} min`),
+    // In the Status column's last row, level with Jailbreak.
+    `<div class="exit-row"><dt>Kindle UI</dt><dd>${exitHtml(state.config.exit)}</dd></div>`,
+  ].join("");
+  return `<div class="specs">
+      <section><h2>Device</h2><dl class="facts">${hardware}</dl></section>
+      <section><h2>Status</h2><dl class="facts">${status}</dl></section>
+    </div>`;
+}
+
+/**
+ * Exit the dashboard: a one-shot flag the hub sends at the Kindle's next
+ * check-in, when the loop stops and brings the normal Kindle UI back (it
+ * stays off until it's started again from the library). Set and cancelled
+ * here straight away, not with the page's Save.
+ */
+function exitHtml(pending: boolean): string {
+  return `<div class="device-exit">
+      ${pending
+        ? `<p><span class="ok">Exits at the next check-in.</span> The normal Kindle UI comes back then.</p>
+           <button type="button" class="ghost" data-exit="0">Cancel</button>`
+        : `<p>Stops the dashboard at the next check-in and brings back the normal Kindle UI.</p>
+           <button type="button" class="ghost" data-exit="1">Exit dashboard</button>`}
+      <span class="error" id="exit-msg"></span>
+    </div>`;
+}
+
+/** Set or cancel the exit for the Kindle in the panel, keeping its other settings as saved. */
+async function setExit(exit: boolean): Promise<void> {
+  if (!peekState) return;
+  const device = peekState.device;
+  const msg = document.getElementById("exit-msg");
+  try {
+    const res = await api(`/api/admin/kindle/config?device=${encodeURIComponent(device)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...peekState.config, exit }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { config?: KindleConfig; error?: string };
+    if (!res.ok || !body.config) throw new Error(body.error ?? `HTTP ${res.status}`);
+    if (peekState.device !== device) return;
+    peekState.config = body.config;
+    // The page's Save sends the whole config: keep its copy in step, so it doesn't undo this.
+    if (draft && currentDevice === device) draft.exit = body.config.exit;
+    const panel = document.getElementById("peek-body");
+    const name = devices.find((d) => d.id === device)?.name ?? device;
+    if (panel) panel.innerHTML = kindleFrame(name);
+  } catch (err) {
+    if ((err as Error).message !== "unauthorized" && msg) msg.textContent = (err as Error).message;
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const b = (e.target as Element).closest?.<HTMLButtonElement>("[data-exit]");
+  if (b) {
+    b.disabled = true;
+    void setExit(b.dataset.exit === "1");
+  }
+});
+
+/** The Kindle's screen as it looks now, at its own screen setting. */
+async function fillPeek(deviceId: string): Promise<void> {
+  const body = document.getElementById("peek-body");
+  if (!body) return;
+  const name = devices.find((d) => d.id === deviceId)?.name ?? deviceId;
+  const show = () => (body.innerHTML = kindleFrame(name));
+  if (peekUrl && peekUrlDevice === deviceId) return void show();
+  body.innerHTML = `<p class="muted">Rendering…</p>`;
+  // The page draws itself twice as it loads; one render per Kindle, which fills whichever panel is there when it's done.
+  if (peekLoading === deviceId) return;
+  peekLoading = deviceId;
+  const q = `device=${encodeURIComponent(deviceId)}`;
+  try {
+    const res = await api(`/api/admin/kindle?${q}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const state = (await res.json()) as AdminState;
+    const img = await api(`/api/admin/kindle/screen?screen=${encodeURIComponent(state.config.screen)}&${q}`);
+    if (!img.ok) throw new Error(`HTTP ${img.status}: ${(await img.text()).slice(0, 120)}`);
+    const blob = await img.blob();
+    if (peekDevice !== deviceId) return; // closed, or another Kindle's arrow meanwhile
+    if (peekUrl) URL.revokeObjectURL(peekUrl);
+    peekUrl = URL.createObjectURL(blob);
+    peekUrlDevice = deviceId;
+    peekState = state;
+    // The page may have been redrawn while this rendered: fill whichever panel is there now.
+    const now = document.getElementById("peek-body");
+    if (now) now.innerHTML = kindleFrame(name);
+  } catch (err) {
+    if ((err as Error).message === "unauthorized") return;
+    const now = document.getElementById("peek-body");
+    if (now) now.innerHTML = `<p class="error">Preview unavailable: ${escapeHtml((err as Error).message)}</p>`;
+  } finally {
+    if (peekLoading === deviceId) peekLoading = null;
+  }
+}
+
+/** The side nav's controls (Forget token), and the Kindle's screen in the panel on its page. */
+function bindLogout(): void {
+  window.clearInterval(logoTimer);
+  cancelAnimationFrame(logoFrame);
+  logoTimer = undefined;
+  bindLogo();
+  bindPhotoDialog();
+  document.getElementById("logout")?.addEventListener("click", () => {
+    setToken(null);
+    renderLogin();
+  });
+  if (peekDevice) void fillPeek(peekDevice);
+}
+
 function renderLogin(message = ""): void {
   app.innerHTML = `
     <main class="narrow">
@@ -198,10 +507,30 @@ function batteryChart(history: [number, number][]): string {
     </figure>`;
 }
 
+/**
+ * A band of the page: on the left its meta label (and an action, such as
+ * Add a photo), closed off by a rule; on the right its contents. Rules run
+ * from one side of the page frame to the other between bands; the two
+ * columns stack when the page is narrow. `action` is trusted HTML. A band
+ * that `needs` a module shows only while the chosen screen has it (`showRelevant`).
+ */
+function band(o: { meta: string; action?: string; body: string; id?: string; needs?: string }): string {
+  return `<section class="band"${o.id ? ` id="${o.id}"` : ""}${o.needs ? ` data-needs="${o.needs}"` : ""}>
+      <header class="band-head">
+        <h2>${o.meta}</h2>
+        ${o.action ? `<div class="band-action">${o.action}</div>` : ""}
+      </header>
+      <div class="band-body">${o.body}</div>
+    </section>`;
+}
+
 function statusHtml(s: KindleStatus | null): string {
   if (!s) {
-    return `<p class="muted">No check-in yet. The Kindle checks in when it needs a screen, on the interval while weather is
-      showing, and when you press its power button.</p>`;
+    // The empty state: centred, "No check-in yet" as a label over when the Kindle checks in.
+    return `<div class="empty">
+        <span class="meta">No check-in yet</span>
+        <p class="muted">The Kindle checks in when it needs a screen, on its interval, and when you press its power button.</p>
+      </div>`;
   }
   return `
     <dl class="facts">
@@ -214,12 +543,22 @@ function statusHtml(s: KindleStatus | null): string {
     <details><summary>Recent log (UTC)</summary><pre>${escapeHtml(s.log || "(empty)")}</pre></details>`;
 }
 
+/** Show only the bands whose module (`data-needs`) is on the chosen screen. */
+function showRelevant(info: ScreenInfo | undefined): void {
+  for (const b of document.querySelectorAll<HTMLElement>(".band[data-needs]")) {
+    b.hidden = !!info && !info.modules.includes(b.dataset.needs!);
+  }
+}
+
+/** A screen's cards as list items, numbered (in CSS) in the order they read from the right. */
+const cardsHtml = (info: ScreenInfo | undefined) => (info?.cards ?? []).map((card) => `<li>${escapeHtml(card)}</li>`).join("");
+
 function screenHtml(c: KindleConfig, screens: Record<string, ScreenInfo>): string {
   return `<label class="inline">Show
       <select id="screen" aria-label="Screen">
-        ${Object.entries(screens).map(([id, s]) => `<option value="${id}" ${id === c.screen ? "selected" : ""}>${escapeHtml(s.name)} — ${escapeHtml(s.shows)}</option>`).join("")}
+        ${Object.entries(screens).map(([id, s]) => `<option value="${id}" ${id === c.screen ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}
       </select></label>
-    <p class="muted">The screen's cards change with the time of day themselves (the Feld countdown, tomorrow's films from 22:00).</p>
+    <ol class="cards" id="screen-cards">${cardsHtml(screens[c.screen])}</ol>
     <label class="inline">Check in every <input type="number" id="interval" min="15" max="360" step="15" value="${c.checkinMinutes}"> minutes</label>`;
 }
 
@@ -230,13 +569,46 @@ function cinemasHtml(c: KindleConfig, cinemas: Record<string, string>): string {
       ([slug, name]) => `<label class="check"><input type="checkbox" value="${slug}" ${c.kino.cinemas.includes(slug) ? "checked" : ""}> ${escapeHtml(name)}</label>`,
     )
     .join("")}</div>
-    <label class="inline">List screenings from <input type="time" id="kino-from" value="${c.kino.from}"></label>
+    <label class="inline">List screenings from <input type="time" id="kino-from" value="${c.kino.from}"></label>`;
+}
 
-    <h2>Films</h2>
-    <label class="inline">Letterboxd username <input type="text" id="lbx-user" value="${escapeHtml(c.kino.letterboxdUser)}" placeholder="optional" autocomplete="off" spellcheck="false"></label>
-    <label class="check"><input type="checkbox" id="lbx-hide" ${c.kino.hideSeen ? "checked" : ""}> Leave out films I've logged on Letterboxd</label>
-    <p class="muted">Matched by TMDB id from your public Letterboxd feed (your recent diary). Tick a film below to hide it by hand.</p>
-    <div id="films" class="films"><p class="muted">Loading films…</p></div>`;
+/**
+ * Letterboxd's "Dots mono (for dark backgrounds)" social decal, from
+ * letterboxd.com/about/brand (letterboxd-decal-dots-neg-mono.svg), with its
+ * white (the disc and where the dots overlap) in the nav's dim olive
+ * (.lbx-paper) to sit quietly on the page; its ids are prefixed, so they
+ * can't clash with the page's.
+ */
+const LETTERBOXD_DECAL = `<svg class="lbx-decal" viewBox="0 0 500 500" width="22" height="22" aria-hidden="true" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <rect id="lbx-path-1" x="0" y="0" width="129.847328" height="141.443299"/>
+    <rect id="lbx-path-3" x="0" y="0" width="129.847328" height="141.443299"/>
+  </defs>
+  <g stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
+    <circle class="lbx-paper" cx="250" cy="250" r="250"/>
+    <g transform="translate(61, 180)">
+      <ellipse fill="#202830" cx="189" cy="70" rx="70.0786517" ry="70"/>
+      <g transform="translate(248.152672, 0)">
+        <mask id="lbx-mask-2" fill="white"><use xlink:href="#lbx-path-1"/></mask>
+        <ellipse fill="#202830" mask="url(#lbx-mask-2)" cx="59.7686766" cy="70" rx="70.0786517" ry="70"/>
+      </g>
+      <g>
+        <mask id="lbx-mask-4" fill="white"><use xlink:href="#lbx-path-3"/></mask>
+        <ellipse fill="#202830" mask="url(#lbx-mask-4)" cx="70.0786517" cy="70" rx="70.0786517" ry="70"/>
+      </g>
+      <path class="lbx-paper" d="M129.539326,107.063108 C122.810493,96.3149291 118.921348,83.611134 118.921348,70 C118.921348,56.388866 122.810493,43.6850709 129.539326,32.9368922 C136.268159,43.6850709 140.157303,56.388866 140.157303,70 C140.157303,83.611134 136.268159,96.3149291 129.539326,107.063108 L129.539326,107.063108 Z"/>
+      <path class="lbx-paper" d="M248.460674,32.9368922 C255.189507,43.6850709 259.078652,56.388866 259.078652,70 C259.078652,83.611134 255.189507,96.3149291 248.460674,107.063108 C241.731841,96.3149291 237.842697,83.611134 237.842697,70 C237.842697,56.388866 241.731841,43.6850709 248.460674,32.9368922 L248.460674,32.9368922 Z"/>
+    </g>
+  </g>
+</svg>`;
+
+function filmsHtml(c: KindleConfig): string {
+  // The film list first; Letterboxd, with its switch on the same line, at the bottom.
+  return `<div id="films" class="films"><p class="muted">Loading films…</p></div>
+    <div class="letterboxd">
+      <label class="lbx-user">${LETTERBOXD_DECAL}<input type="text" id="lbx-user" value="${escapeHtml(c.kino.letterboxdUser)}" placeholder="Letterboxd user" aria-label="Letterboxd user" title="Letterboxd user" autocomplete="off" spellcheck="false"></label>
+      <label class="check"><input type="checkbox" id="lbx-hide" ${c.kino.hideSeen ? "checked" : ""}> Exclude watched films</label>
+    </div>`;
 }
 
 /** Short German-style date list: "24.11., 25.11., 26.11. … (9 days)". */
@@ -253,10 +625,11 @@ async function loadFilms(): Promise<void> {
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 120)}`);
     const body = (await res.json()) as { films: FilmInfo[]; watched: number | null };
     const hidden = new Set(draft.kino.hiddenFilms);
+    // With a Letterboxd username, how many of these films it has; without one, nothing.
     const note = body.watched === null
-      ? "Add a Letterboxd username (and save) to mark films you've seen."
-      : `${body.watched} films in the Letterboxd feed; ${body.films.filter((f) => f.seen).length} of these are among them.`;
-    box.innerHTML = `<p class="muted">${escapeHtml(note)}</p><ul class="film-list">${body.films
+      ? ""
+      : `<p class="muted">${body.watched} films in the Letterboxd feed; ${body.films.filter((f) => f.seen).length} of these are among them.</p>`;
+    box.innerHTML = `${note}<ul class="film-list">${body.films
       .map((f) => `<li><label class="check"><input type="checkbox" data-film="${escapeHtml(f.slug)}" ${hidden.has(f.slug) ? "checked" : ""}>
           <span class="film-title">${escapeHtml(f.title)}</span></label>
           <span class="muted">${escapeHtml(filmDates(f.dates))}</span>
@@ -271,72 +644,47 @@ async function loadFilms(): Promise<void> {
 function render(state: AdminState): void {
   draft ??= structuredClone(state.config);
   const c = draft;
-  previewScreen ??= state.config.screen;
-  app.innerHTML = `
-    <main>
-      <header class="top">
-        <h1>Kindle dashboard</h1>
-        ${navHtml("kindles")}
-        <div class="tabs" role="tablist" aria-label="Kindle">
-          ${state.devices.map((d) => `<button type="button" role="tab" class="tab device-tab" data-device="${d.id}" aria-selected="${d.id === state.device}">${escapeHtml(d.name)}</button>`).join("")}
-        </div>
-        <button type="button" class="ghost" id="logout">Forget token</button>
-      </header>
+  devices = state.devices;
+  const name = state.devices.find((d) => d.id === state.device)?.name ?? state.device;
+  app.innerHTML = layout(state.device, name, `
+      ${band({
+        meta: "Status",
+        body: statusHtml(state.status),
+      })}
 
-      <section class="card">
-        <h2>Status</h2>
-        ${statusHtml(state.status)}
-      </section>
-
-      <form class="card" id="config">
-        <h2>Screen</h2>
-        ${screenHtml(c, state.screens)}
-
-        <h2>Cinemas</h2>
-        ${cinemasHtml(c, state.cinemas)}
-
-        <h2>Kindle UI</h2>
-        <label class="check"><input type="checkbox" id="exit" ${c.exit ? "checked" : ""}> Return to the normal Kindle UI at the next check-in</label>
-
-        <div class="actions">
-          <button type="submit">Save</button>
-          <span id="save-msg" class="muted">Changes reach the Kindle at its next check-in. Press its power button to apply them now.</span>
-        </div>
+      <form id="config">
+        ${band({
+          meta: "On Display",
+          body: screenHtml(c, state.screens),
+        })}
+        ${band({
+          meta: "Cinemas",
+          needs: "kino",
+          body: cinemasHtml(c, state.cinemas),
+        })}
+        ${band({
+          meta: "Films",
+          needs: "kino",
+          body: filmsHtml(c),
+        })}
       </form>
 
-      <form class="card" id="fitness">
-        <h2>Fitness <span class="muted">(both Kindles)</span></h2>
-        <div id="fitness-body"><p class="muted">Loading…</p></div>
+      <form id="fitness">
+        ${band({
+          meta: "Body Moving",
+          needs: "fitness",
+          body: `<div id="fitness-body"><p class="muted">Loading…</p></div>`,
+        })}
       </form>
 
-      <section class="card">
-        <div class="row">
-          <h2>Preview</h2>
-          <div class="tabs" role="tablist">
-            ${Object.entries(state.screens).map(([id, s]) => `<button type="button" role="tab" class="tab" data-screen="${id}" aria-selected="${id === previewScreen}">${escapeHtml(s.name)}</button>`).join("")}
-          </div>
-        </div>
-        <div id="preview" class="preview"><p class="muted">Loading…</p></div>
-      </section>
-    </main>`;
+      <div class="savebar">
+        <span id="save-msg" class="muted">Changes reach the Kindle at its next check-in; press its power button to apply them now.</span>
+        <button type="button" id="save">Save</button>
+      </div>`);
 
+  bindLogout();
   bindForm(state);
-  for (const t of document.querySelectorAll<HTMLButtonElement>(".device-tab")) {
-    t.addEventListener("click", () => {
-      if (t.dataset.device === currentDevice) return;
-      setDevice(t.dataset.device!);
-      previewScreen = null;
-      void load();
-    });
-  }
-  for (const t of document.querySelectorAll<HTMLButtonElement>(".tab:not(.device-tab)")) {
-    t.addEventListener("click", () => {
-      previewScreen = t.dataset.screen!;
-      for (const x of document.querySelectorAll(".tab:not(.device-tab)")) x.setAttribute("aria-selected", String(x === t));
-      void loadPreview(state);
-    });
-  }
-  void loadPreview(state);
+  showRelevant(state.screens[c.screen]);
   void loadFilms();
   void loadFitness();
 }
@@ -345,28 +693,45 @@ function render(state: AdminState): void {
 // Fitness (shared by both Kindles)
 // ------------------------------------------------------------------
 
+/**
+ * Body Moving: for each person (on a Kindle's page, just its owner), today,
+ * this week and this year side by side, each its minutes against the goal
+ * with the goal to edit under it; then the last sync and the last post.
+ */
 function fitnessHtml(people: FitnessPerson[]): string {
-  const rows = people.map((p) => {
-    const synced = p.syncedAt ? `${escapeHtml(berlinTime(p.syncedAt))} (${ago(p.syncedAt)})` : "never";
-    const last = p.receivedAt
-      ? `<details><summary class="muted">Last post ${escapeHtml(ago(p.receivedAt))}: ${escapeHtml(p.lastResult)}</summary><pre class="log">${escapeHtml(p.lastPayload || "(empty body)")}</pre></details>`
-      : "";
-    return `<div class="person">
-        <div class="row"><strong>${escapeHtml(p.name)}</strong><span class="muted">today ${p.totals.day} / ${p.goals.day} · week ${p.totals.week} / ${p.goals.week} · year ${p.totals.year} / ${p.goals.year} min</span></div>
-        <div class="goals">
-          <label class="inline">Day <input type="number" min="5" max="600" step="5" data-goal="${p.id}:day" value="${p.goals.day}"></label>
-          <label class="inline">Week <input type="number" min="10" max="3000" step="5" data-goal="${p.id}:week" value="${p.goals.week}"></label>
-          <label class="inline">Year <input type="number" min="100" max="100000" step="100" data-goal="${p.id}:year" value="${p.goals.year}"></label>
-          <span class="muted">minutes</span>
+  const periods = [
+    { key: "day", label: "Today", min: 5, max: 600, step: 5 },
+    { key: "week", label: "This week", min: 10, max: 3000, step: 5 },
+    { key: "year", label: "This year", min: 100, max: 100000, step: 100 },
+  ] as const;
+  return people
+    .map((p) => {
+      const synced = p.syncedAt ? `${escapeHtml(ago(p.syncedAt))} <span class="muted">${escapeHtml(berlinTime(p.syncedAt))}</span>` : "never";
+      const last = p.receivedAt
+        ? `<div><dt>Last post</dt><dd><details><summary>${escapeHtml(ago(p.receivedAt))}: ${escapeHtml(p.lastResult)}</summary><pre class="log">${escapeHtml(p.lastPayload || "(empty body)")}</pre></details></dd></div>`
+        : "";
+      return `<div class="person">
+        ${people.length > 1 ? `<strong>${escapeHtml(p.name)}</strong>` : ""}
+        <div class="periods">
+          ${periods
+            .map(({ key, label, min, max, step }) => `<div class="period">
+              <span class="meta">${label}</span>
+              <span class="period-value">${p.totals[key]}<span class="muted"> / ${p.goals[key]} min</span></span>
+              <label class="goal">Goal <input type="number" min="${min}" max="${max}" step="${step}" data-goal="${p.id}:${key}" value="${p.goals[key]}"></label>
+            </div>`)
+            .join("")}
         </div>
-        <p class="muted">Last sync: ${synced}${p.tokenSet ? "" : " · <strong>no token set on the Worker</strong>"}</p>
-        ${last}
+        <dl class="facts">
+          <div><dt>Last sync</dt><dd>${synced}${p.tokenSet ? "" : ` <span class="error">no token set on the Worker</span>`}</dd></div>
+          ${last}
+        </dl>
       </div>`;
-  });
-  return `${rows.join("")}
-    <p class="muted">Exercise minutes (the green ring) from each iPhone's Shortcut, posted to <code>${escapeHtml(location.origin)}/api/fitness</code>. iPhones only share Health data while unlocked, so the hub keeps each day's highest value.</p>
-    <div class="actions"><button type="submit">Save goals</button><span id="fitness-msg" class="muted"></span></div>`;
+    })
+    .join("");
 }
+
+/** Everyone's goals as loaded, so saving one person's keeps the others' (the hub replaces them all). */
+let fitnessPeople: FitnessPerson[] = [];
 
 async function loadFitness(): Promise<void> {
   const box = document.getElementById("fitness-body");
@@ -376,48 +741,46 @@ async function loadFitness(): Promise<void> {
     const res = await api("/api/admin/fitness");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = (await res.json()) as { people: FitnessPerson[] };
-    box.innerHTML = fitnessHtml(body.people);
+    fitnessPeople = body.people;
+    // Just the person whose Kindle this page is (Matt's Kindle, Matt's goals).
+    const name = devices.find((d) => d.id === currentDevice)?.name.toLowerCase();
+    const mine = body.people.filter((p) => p.name.toLowerCase() === name);
+    box.innerHTML = fitnessHtml(mine.length ? mine : body.people);
   } catch (err) {
     if ((err as Error).message === "unauthorized") return;
     box.innerHTML = `<p class="error">Fitness unavailable: ${escapeHtml((err as Error).message)}</p>`;
     return;
   }
-  form.onsubmit = async (e) => {
+  // Enter in a goal saves everything, like the Save button.
+  form.onsubmit = (e) => {
     e.preventDefault();
-    const msg = document.getElementById("fitness-msg");
-    const goals: Record<string, Record<string, number>> = {};
-    for (const input of form.querySelectorAll<HTMLInputElement>("input[data-goal]")) {
-      const [id, kind] = input.dataset.goal!.split(":");
-      (goals[id] ??= {})[kind] = Number(input.value);
-    }
-    try {
-      const res = await api("/api/admin/fitness", { method: "PUT", body: JSON.stringify({ goals }), headers: { "content-type": "application/json" } });
-      const body = (await res.json()) as { people?: FitnessPerson[]; error?: string };
-      if (!res.ok || !body.people) throw new Error(body.error ?? `HTTP ${res.status}`);
-      box.innerHTML = fitnessHtml(body.people);
-      const m = document.getElementById("fitness-msg");
-      if (m) m.textContent = "Saved. The screens show the new goals from the next check-in.";
-    } catch (err) {
-      if ((err as Error).message === "unauthorized") return;
-      if (msg) {
-        msg.textContent = (err as Error).message;
-        msg.className = "error";
-      }
-    }
+    document.getElementById("save")?.click();
   };
+}
+
+/** Save the weekly goals shown on the page, if the fitness band has loaded; returns its error, if any. */
+async function saveGoals(): Promise<string | null> {
+  const inputs = document.querySelectorAll<HTMLInputElement>("#fitness input[data-goal]");
+  if (!inputs.length) return null;
+  const goals: Record<string, Record<string, number>> = Object.fromEntries(fitnessPeople.map((p) => [p.id, { ...p.goals }]));
+  for (const input of inputs) {
+    const [id, kind] = input.dataset.goal!.split(":");
+    (goals[id] ??= {})[kind] = Number(input.value);
+  }
+  const res = await api("/api/admin/fitness", { method: "PUT", body: JSON.stringify({ goals }), headers: { "content-type": "application/json" } });
+  const body = (await res.json().catch(() => ({}))) as { people?: FitnessPerson[]; error?: string };
+  return res.ok && body.people ? null : `Goals: ${body.error ?? `HTTP ${res.status}`}`;
 }
 
 function bindForm(state: AdminState): void {
   const c = draft!;
-  document.getElementById("logout")!.addEventListener("click", () => {
-    setToken(null);
-    renderLogin();
-  });
   const form = document.getElementById("config") as HTMLFormElement;
   form.addEventListener("change", (e) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
     if (el.id === "screen") {
       c.screen = el.value;
+      document.getElementById("screen-cards")!.innerHTML = cardsHtml(state.screens[el.value]);
+      showRelevant(state.screens[el.value]);
     } else if (el.id === "kino-from") {
       c.kino.from = el.value;
     } else if (el.id === "lbx-user") {
@@ -432,53 +795,44 @@ function bindForm(state: AdminState): void {
       c.kino.hiddenFilms = [...set];
     } else if (el.id === "interval") {
       c.checkinMinutes = Number(el.value);
-    } else if (el.id === "exit") {
-      c.exit = (el as HTMLInputElement).checked;
     } else if (el.closest(".cinemas")) {
       c.kino.cinemas = [...form.querySelectorAll<HTMLInputElement>(".cinemas input:checked")].map((x) => x.value);
     }
   });
-  form.addEventListener("submit", async (e) => {
+  // Enter in a field saves everything, like the Save button.
+  form.addEventListener("submit", (e) => {
     e.preventDefault();
+    document.getElementById("save")?.click();
+  });
+  // The one Save: the goals first (the page is drawn again after the settings), then the settings.
+  const save = document.getElementById("save") as HTMLButtonElement;
+  save.addEventListener("click", async () => {
     const msg = document.getElementById("save-msg")!;
+    save.disabled = true;
     msg.className = "muted";
     msg.textContent = "Saving…";
-    const res = await api(withDevice("/api/admin/kindle/config"), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(c),
-    });
-    const body = (await res.json()) as { config?: KindleConfig; error?: string };
-    if (!res.ok || !body.config) {
+    try {
+      const goalsError = await saveGoals();
+      const res = await api(withDevice("/api/admin/kindle/config"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(c),
+      });
+      const body = (await res.json().catch(() => ({}))) as { config?: KindleConfig; error?: string };
+      if (!res.ok || !body.config) throw new Error(body.error ?? `Save failed (${res.status})`);
+      draft = body.config;
+      state.config = body.config;
+      render(state);
+      const after = document.getElementById("save-msg")!;
+      after.className = goalsError ? "error" : "ok";
+      after.textContent = goalsError ?? "Saved. Press the Kindle's power button to apply now, or it applies at the next check-in.";
+    } catch (err) {
+      if ((err as Error).message === "unauthorized") return;
       msg.className = "error";
-      msg.textContent = body.error ?? `Save failed (${res.status})`;
-      return;
+      msg.textContent = (err as Error).message;
+      save.disabled = false;
     }
-    draft = body.config;
-    state.config = body.config;
-    render(state);
-    const after = document.getElementById("save-msg")!;
-    after.className = "ok";
-    after.textContent = "Saved. Press the Kindle's power button to apply now, or it applies at the next check-in.";
   });
-}
-
-async function loadPreview(state: AdminState): Promise<void> {
-  const box = document.getElementById("preview");
-  if (!box || !previewScreen) return;
-  const screen = previewScreen;
-  box.innerHTML = `<p class="muted">Rendering ${escapeHtml(state.screens[screen]?.name ?? screen)}…</p>`;
-  try {
-    const res = await api(withDevice(`/api/admin/kindle/screen?screen=${encodeURIComponent(screen)}`));
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 120)}`);
-    if (screen !== previewScreen) return; // another tab was picked meanwhile
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = URL.createObjectURL(await res.blob());
-    box.innerHTML = `<img src="${previewUrl}" alt="${escapeHtml(state.screens[screen]?.name ?? screen)} screen as the Kindle shows it now" width="1448" height="1072">`;
-  } catch (err) {
-    if ((err as Error).message === "unauthorized") return;
-    box.innerHTML = `<p class="error">Preview unavailable: ${escapeHtml((err as Error).message)}</p>`;
-  }
 }
 
 async function load(): Promise<void> {
@@ -486,12 +840,15 @@ async function load(): Promise<void> {
     renderLogin();
     return;
   }
-  app.innerHTML = `<main><p class="muted">Loading…</p></main>`;
+  const pending = devices.find((d) => d.id === currentDevice)?.name ?? "";
+  app.innerHTML = layout(currentDevice, pending, `<p class="muted">Loading…</p>`);
+  bindLogout();
   try {
     const res = await api(withDevice("/api/admin/kindle"));
     if (res.status === 400) {
       // A remembered device that no longer exists: fall back to the first one.
       setDevice("kindle_01");
+      peekDevice = currentDevice;
       return load();
     }
     if (!res.ok) {
@@ -527,15 +884,6 @@ interface DesignInfo {
 }
 
 let designUrls: string[] = [];
-
-type View = "kindles" | "fotos" | "design";
-
-/** The top-level views: the Kindles (default), the photos and the Design. */
-function navHtml(active: View): string {
-  const link = (href: string, view: View, label: string) =>
-    `<a href="${href}" class="view${active === view ? " active" : ""}"${active === view ? ' aria-current="page"' : ""}>${label}</a>`;
-  return `<nav class="views" aria-label="View">${link("#", "kindles", "Kindles")}${link("#fotos", "fotos", "Photos")}${link("#design", "design", "Design")}</nav>`;
-}
 
 const table = (head: string[], rows: string[][]) =>
   `<div class="table-wrap"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows
@@ -615,19 +963,8 @@ async function loadDesign(): Promise<void> {
   }
   for (const u of designUrls) URL.revokeObjectURL(u);
   designUrls = [];
-  app.innerHTML = `
-    <main>
-      <header class="top">
-        <h1>Kindle dashboard</h1>
-        ${navHtml("design")}
-        <button type="button" class="ghost" id="logout">Forget token</button>
-      </header>
-      <div id="design"><p class="muted">Loading the design…</p></div>
-    </main>`;
-  document.getElementById("logout")!.addEventListener("click", () => {
-    setToken(null);
-    renderLogin();
-  });
+  app.innerHTML = layout("design", "Design", `<div id="design"><p class="muted">Loading the design…</p></div>`);
+  bindLogout();
   const box = document.getElementById("design")!;
   try {
     const res = await api("/api/admin/design");
@@ -700,28 +1037,120 @@ function preparePhoto(img: HTMLImageElement, canvas: HTMLCanvasElement, fx: numb
   ctx.putImageData(im, 0, 0);
 }
 
+/**
+ * The Add a photo modal, opened by Add photos in the nav (and the Photos
+ * page): pick a file, adjust the crop on the prepared tile, upload it.
+ */
+function photoDialogHtml(): string {
+  return `<dialog class="modal" id="photo-dialog" aria-labelledby="photo-dialog-title">
+      <form method="dialog" class="modal-inner">
+        <header class="modal-head">
+          <h2 id="photo-dialog-title">Add a photo</h2>
+          <button type="submit" class="ghost" value="close">Close</button>
+        </header>
+        <p class="band-desc">Shown in the Foto tile on Matt's screen, one photo a day. It's prepared here as the Kindle will show it: cropped to the tile (${PHOTO_W} × ${PHOTO_H}), grayscale and dithered to the 16 grays.</p>
+        <label class="inline">Photo <input type="file" id="photo-file" accept="image/*"></label>
+        <div id="photo-edit" class="photo-edit" hidden>
+          <canvas id="photo-canvas" class="photo-preview" width="${PHOTO_W}" height="${PHOTO_H}"></canvas>
+          <label class="inline">Crop left–right <input type="range" id="photo-x" min="0" max="100" value="50"></label>
+          <label class="inline">Crop top–bottom <input type="range" id="photo-y" min="0" max="100" value="30"></label>
+        </div>
+        <footer class="modal-foot">
+          <a href="#fotos" class="muted" id="photo-library">All photos</a>
+          <span class="muted" id="photo-status"></span>
+          <button type="button" id="photo-upload" disabled>Upload</button>
+        </footer>
+      </form>
+    </dialog>`;
+}
+
+// Any [data-add-photo] button opens the modal, including ones drawn after the nav was bound.
+document.addEventListener("click", (e) => {
+  if ((e.target as Element).closest?.("[data-add-photo]")) document.getElementById("photo-dialog")?.dispatchEvent(new Event("photo-open"));
+});
+
+/** Open the modal from any [data-add-photo] button; upload from it, then show the library. */
+function bindPhotoDialog(): void {
+  const dialog = document.getElementById("photo-dialog") as HTMLDialogElement | null;
+  if (!dialog) return;
+  const file = document.getElementById("photo-file") as HTMLInputElement;
+  const canvas = document.getElementById("photo-canvas") as HTMLCanvasElement;
+  const sx = document.getElementById("photo-x") as HTMLInputElement;
+  const sy = document.getElementById("photo-y") as HTMLInputElement;
+  const edit = document.getElementById("photo-edit")!;
+  const upload = document.getElementById("photo-upload") as HTMLButtonElement;
+  const status = document.getElementById("photo-status")!;
+  const reset = () => {
+    photoSource = null;
+    file.value = "";
+    edit.hidden = true;
+    upload.disabled = true;
+    status.textContent = "";
+  };
+  const redraw = () => {
+    if (photoSource) preparePhoto(photoSource, canvas, Number(sx.value) / 100, Number(sy.value) / 100);
+  };
+  dialog.addEventListener("photo-open", () => {
+    reset();
+    dialog.showModal();
+  });
+  // A click on the backdrop (the dialog itself, outside its contents) closes it.
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+  document.getElementById("photo-library")!.addEventListener("click", () => dialog.close());
+  file.addEventListener("change", () => {
+    const f = file.files?.[0];
+    if (!f) return;
+    const img = new Image();
+    img.onload = () => {
+      photoSource = img;
+      edit.hidden = false;
+      upload.disabled = false;
+      status.textContent = "";
+      redraw();
+    };
+    img.onerror = () => (status.textContent = "That file couldn't be read as an image.");
+    img.src = URL.createObjectURL(f);
+  });
+  sx.addEventListener("input", redraw);
+  sy.addEventListener("input", redraw);
+  upload.addEventListener("click", async () => {
+    if (!photoSource) return;
+    upload.disabled = true;
+    status.textContent = "Uploading…";
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
+    if (!blob) {
+      status.textContent = "Couldn't prepare the photo.";
+      upload.disabled = false;
+      return;
+    }
+    try {
+      const name = (file.files?.[0]?.name ?? "").replace(/\.[^.]+$/, "");
+      const res = await api(`/api/admin/photos?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: blob });
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 120)}`);
+      dialog.close();
+      // Show it in the library.
+      if (location.hash === "#fotos") void loadFotos();
+      else location.hash = "#fotos";
+    } catch (err) {
+      if ((err as Error).message !== "unauthorized") status.textContent = `Upload failed: ${(err as Error).message}`;
+      upload.disabled = false;
+    }
+  });
+}
+
 function photosHtml(photos: Photo[]): string {
   return `
-    <section class="card">
-      <h2>Add a photo</h2>
-      <p class="muted">Shown in the Foto tile on Matt's screen, one photo a day. It's prepared here as the Kindle will show it: cropped to the tile (${PHOTO_W} × ${PHOTO_H}), grayscale and dithered to the 16 grays.</p>
-      <label class="inline">Photo <input type="file" id="photo-file" accept="image/*"></label>
-      <div id="photo-edit" hidden>
-        <canvas id="photo-canvas" class="photo-preview" width="${PHOTO_W}" height="${PHOTO_H}"></canvas>
-        <label class="inline">Crop left–right <input type="range" id="photo-x" min="0" max="100" value="50"></label>
-        <label class="inline">Crop top–bottom <input type="range" id="photo-y" min="0" max="100" value="30"></label>
-        <button type="button" id="photo-upload">Upload</button>
-        <span class="muted" id="photo-status"></span>
-      </div>
-    </section>
-    <section class="card">
-      <h2>Photos <span class="muted">(${photos.length})</span></h2>
-      ${photos.length ? `<ul class="photos">${photos
+    ${band({
+      meta: "Library",
+      action: `<button type="button" data-add-photo>Add a photo</button>`,
+      body: photos.length ? `<ul class="photos">${photos
         .map((p) => `<li><div class="photo-thumb" id="thumb-${escapeHtml(p.id)}"></div>
           <span>${escapeHtml(p.name || "Photo")}</span> <span class="muted">${escapeHtml(berlinTime(p.added))}</span>
           <button type="button" class="ghost" data-delete="${escapeHtml(p.id)}">Delete</button></li>`)
-        .join("")}</ul>` : `<p class="muted">No photos yet: the tile shows its placeholder.</p>`}
-    </section>`;
+        .join("")}</ul>` : `<p class="muted">No photos yet: the tile shows its placeholder.</p>`,
+    })}`;
 }
 
 async function loadFotos(): Promise<void> {
@@ -731,20 +1160,8 @@ async function loadFotos(): Promise<void> {
   }
   for (const u of photoUrls) URL.revokeObjectURL(u);
   photoUrls = [];
-  photoSource = null;
-  app.innerHTML = `
-    <main>
-      <header class="top">
-        <h1>Kindle dashboard</h1>
-        ${navHtml("fotos")}
-        <button type="button" class="ghost" id="logout">Forget token</button>
-      </header>
-      <div id="fotos"><p class="muted">Loading the photos…</p></div>
-    </main>`;
-  document.getElementById("logout")!.addEventListener("click", () => {
-    setToken(null);
-    renderLogin();
-  });
+  app.innerHTML = layout("fotos", "Photos", `<div id="fotos"><p class="muted">Loading the photos…</p></div>`);
+  bindLogout();
   const box = document.getElementById("fotos")!;
   let photos: Photo[];
   try {
@@ -756,47 +1173,6 @@ async function loadFotos(): Promise<void> {
     return;
   }
   box.innerHTML = photosHtml(photos);
-
-  // Adding: pick a file, adjust the crop, upload the prepared PNG.
-  const file = document.getElementById("photo-file") as HTMLInputElement;
-  const canvas = document.getElementById("photo-canvas") as HTMLCanvasElement;
-  const sx = document.getElementById("photo-x") as HTMLInputElement;
-  const sy = document.getElementById("photo-y") as HTMLInputElement;
-  const status = document.getElementById("photo-status")!;
-  const redraw = () => {
-    if (photoSource) preparePhoto(photoSource, canvas, Number(sx.value) / 100, Number(sy.value) / 100);
-  };
-  file.addEventListener("change", () => {
-    const f = file.files?.[0];
-    if (!f) return;
-    const img = new Image();
-    img.onload = () => {
-      photoSource = img;
-      document.getElementById("photo-edit")!.hidden = false;
-      redraw();
-    };
-    img.onerror = () => (status.textContent = "That file couldn't be read as an image.");
-    img.src = URL.createObjectURL(f);
-  });
-  sx.addEventListener("input", redraw);
-  sy.addEventListener("input", redraw);
-  document.getElementById("photo-upload")!.addEventListener("click", async () => {
-    if (!photoSource) return;
-    status.textContent = "Uploading…";
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
-    if (!blob) {
-      status.textContent = "Couldn't prepare the photo.";
-      return;
-    }
-    try {
-      const name = (file.files?.[0]?.name ?? "").replace(/\.[^.]+$/, "");
-      const res = await api(`/api/admin/photos?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: blob });
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 120)}`);
-      void loadFotos();
-    } catch (err) {
-      if ((err as Error).message !== "unauthorized") status.textContent = `Upload failed: ${(err as Error).message}`;
-    }
-  });
 
   // The list: thumbnails (they need the auth header) and delete buttons.
   for (const p of photos) {
@@ -821,11 +1197,30 @@ async function loadFotos(): Promise<void> {
   }
 }
 
-/** Show the view the URL names. */
+/** Forget the rendered screen, so the next time a Kindle's page shows it's rendered afresh. */
+function dropPeek(): void {
+  if (peekUrl) URL.revokeObjectURL(peekUrl);
+  peekUrl = peekUrlDevice = null;
+  peekState = null;
+}
+
+/**
+ * Show the view the URL names: #design, #fotos, or a Kindle by name (#matt,
+ * #fiona), whose page always has its screen out in the panel beside the nav.
+ */
 function route(): void {
-  if (location.hash === "#design") void loadDesign();
-  else if (location.hash === "#fotos") void loadFotos();
-  else void load();
+  if (location.hash === "#design" || location.hash === "#fotos") {
+    peekDevice = null;
+    dropPeek();
+    return void (location.hash === "#design" ? loadDesign() : loadFotos());
+  }
+  // "#matt/screen" (the earlier address of the open screen) is the same page.
+  const [slug] = decodeURIComponent(location.hash.slice(1)).split("/");
+  const device = devices.find((d) => deviceSlug(d) === slug);
+  if (device && device.id !== currentDevice) setDevice(device.id);
+  if (peekDevice !== currentDevice) dropPeek();
+  peekDevice = currentDevice;
+  void load();
 }
 
 window.addEventListener("hashchange", route);
