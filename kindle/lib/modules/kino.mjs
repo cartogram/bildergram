@@ -14,7 +14,7 @@
 // Data: kindle/lib/kino.mjs → fetchProgramme(slugs).
 // ============================================================
 
-import { CIRCLE_LABEL, circleLabel, clipText, exactWidth, firstBaseline, pill, STAT, text, TILE_INK, TILE_TYPE, width } from "../design.mjs";
+import { CIRCLE_LABEL, circleLabel, clipText, emptyState, errorState, exactWidth, firstBaseline, pill, STAT, text, TILE_INK, TILE_TYPE, width } from "../design.mjs";
 import { wrap } from "../eink.mjs";
 
 export const id = "kino";
@@ -37,10 +37,10 @@ export function render(box, programme, { date, day = "heute", from = "18:00" } =
   const medium = box.size !== "large";
   const y1 = firstBaseline(TILE_TYPE.label.size);
   let svg = text(0, y1, "Im Kino", TILE_TYPE.label) + text(box.w, y1, medium ? day : `${day} ab ${from}`, SMALL, { anchor: "end" });
+  // Every cinema's page failed (render.mjs): the shared error state.
+  if (programme.error) return svg + errorState(box, "Kinoprogramm gerade nicht erreichbar");
   if (!rows.length) {
-    const none = { ...ROW, ink: TILE_INK.muted };
-    const lines = wrap(`${day === "morgen" ? "Morgen" : "Heute"} keine Vorstellungen`, none.size, box.w, 2);
-    return svg + lines.map((l, i) => text(0, ROWS_TOP + i * ROW.lead, l, none)).join("");
+    return svg + emptyState(box, `${day === "morgen" ? "Morgen" : "Heute"} keine Vorstellungen`);
   }
   const letters = cinemaLetters(programme.cinemas.map((c) => c.name));
   return svg + (box.size === "tall" ? rowsTall(box, rows, letters) : medium ? rowsMedium(box, rows, letters) : list(box, rows, letters));

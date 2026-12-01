@@ -52,7 +52,8 @@ export function parseCinemaPage(html, slug) {
 }
 
 export async function fetchProgramme(slugs = DEFAULT_CINEMAS) {
-  const cinemas = await Promise.all(
+  // A cinema whose page fails is left out (and logged); only when every one fails does the listing fail.
+  const results = await Promise.allSettled(
     slugs.map(async (slug) => {
       const url = `https://www.yorck.de/kinos/${encodeURIComponent(slug)}`;
       const res = await fetch(url, { headers: { "User-Agent": USER_AGENT } });
@@ -60,7 +61,10 @@ export async function fetchProgramme(slugs = DEFAULT_CINEMAS) {
       return parseCinemaPage(await res.text(), slug);
     }),
   );
-  return { cinemas, fetchedAt: new Date().toISOString() };
+  const failed = results.filter((r) => r.status === "rejected");
+  for (const f of failed) console.error("[kino] cinema left out:", f.reason);
+  if (failed.length === results.length) throw failed[0].reason;
+  return { cinemas: results.filter((r) => r.status === "fulfilled").map((r) => r.value), missing: failed.length, fetchedAt: new Date().toISOString() };
 }
 
 // ------------------------------------------------------------------

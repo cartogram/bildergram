@@ -8,7 +8,7 @@
 // SVG and quantized to the panel's 16 gray levels by eink.mjs.
 // ============================================================
 
-import { escapeXml, textWidth, boldTextWidth, regularTextWidth } from "./eink.mjs";
+import { escapeXml, textWidth, boldTextWidth, regularTextWidth, wrap } from "./eink.mjs";
 
 // ------------------------------------------------------------------
 // Tokens
@@ -137,6 +137,30 @@ export function circleLabel(cx, cy, str, { fill = INK.primary, ink = INK.paper }
  * weather's details and days and the exercise legend, so they read alike.
  */
 export const STAT = { value: { size: 28, weight: "bold" }, lead: 38 };
+
+/**
+ * An empty state (card states): what a card says when there is nothing to
+ * show — "Heute keine Vorstellungen", "Noch keine Daten". Every card the
+ * same: body size, regular, muted ink (pass the dark tile's), wrapped to
+ * the tile's width, the first line at EMPTY_TOP (where a card's content
+ * starts, below its title), aligned like the tile's title (`center`).
+ * A tile without a title (the date) starts it on its first line (`top`).
+ * `str` may be a list: each item starts a new line.
+ */
+export const EMPTY_TOP = 92;
+export function emptyState(box, str, { ink = TILE_INK.muted, center = false, top = EMPTY_TOP } = {}) {
+  const style = { size: TILE_TYPE.body.size, ink };
+  const lines = [str].flat().flatMap((s) => wrap(s, style.size, box.w, 3));
+  return lines.map((l, i) => text(center ? box.w / 2 : 0, top + i * TILE_TYPE.body.lead, l, style, center ? { anchor: "middle" } : {})).join("");
+}
+
+/**
+ * An error state (card states): a card whose source failed this time
+ * ("Wetter gerade nicht erreichbar"). The same look as the empty state —
+ * the card keeps its title, the message goes where its content would — so
+ * one failing source only quietens its own card; the next check-in tries again.
+ */
+export const errorState = (box, str, opts) => emptyState(box, str, opts);
 
 export function statRow(x, y, w, label, parts, { labelX = x, labelInk = TILE_INK.ink } = {}) {
   let svg = text(labelX, y, label, { ...TILE_TYPE.label, ink: labelInk });

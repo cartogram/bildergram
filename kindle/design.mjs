@@ -52,14 +52,15 @@ writeFileSync(
 <main>
   <h1>Design</h1>
   <p>The Kindle tiles: grid, sizes, type, inks, styles, components and every card — Arimo, 16 gray levels, the ${t.grid.canvas.w} px canvas. Rendered ${esc(data.date)}.</p>
-  <h2>Tokens</h2>
+  <nav class="toc"><a href="#Tokens">Tokens</a>${groups.map((g) => ` · <a href="#${g}">${g}</a>`).join("")}</nav>
+  <h2 id="Tokens">Tokens</h2>
   <section><h3>Grid</h3><p>${esc(t.grid.note)}</p>${table(["Cells", "Cell", "Gap", "Margin", "Padding", "Radius"], [[`${t.grid.cols} × ${t.grid.rows}`, `${t.grid.col} × ${t.grid.row}`, t.grid.gap, t.grid.margin, t.grid.pad, t.grid.radius]])}</section>
   <section><h3>Sizes</h3>${table(["Size", "Span", "Tile", "Modules"], t.sizes.map((s) => [s.name, `${s.cols} × ${s.rows}`, `${s.w} × ${s.h}`, s.modules.join(", ")]))}</section>
   <section><h3>Type</h3>${table(["Token", "Size", "Weight", "Used for"], t.type.map((x) => [x.name, x.size + (x.lead ? ` / ${x.lead}` : ""), x.bold ? "bold" : "regular", esc(x.use)]))}</section>
   <section><h3>Inks</h3>${table(["Token", "On paper", "On dark", "Used for"], t.inks.map((x) => [x.name, sw(x.hex), sw(x.dark), esc(x.use)]).concat(t.extraGrays.map((g) => ["—", sw(g.hex), "", esc(g.use)])))}</section>
   <section><h3>Tile styles</h3>${table(["Style", "Used for"], t.tileStyles.map((x) => [x.name, esc(x.use)]))}</section>
   <section><h3>Components</h3>${table(["Component", "Used for"], t.components.map((x) => [`<code>${esc(x.name)}</code>`, esc(x.use)]))}</section>
-  ${groups.map((g) => `<h2>${g}</h2>\n  ${specimens.filter((s) => s.group === g).map((s) => `<section><h3>${esc(s.title)}</h3><p>${esc(s.sub)}</p><img src="${s.file}" width="1448" height="${s.h}" alt="${esc(s.title)}"></section>`).join("\n  ")}`).join("\n  ")}
+  ${groups.map((g) => `<h2 id="${g}">${g}</h2>\n  ${specimens.filter((s) => s.group === g).map((s) => `<section><h3>${esc(s.title)}</h3><p>${esc(s.sub)}</p><img src="${s.file}" width="1448" height="${s.h}" alt="${esc(s.title)}"></section>`).join("\n  ")}`).join("\n  ")}
 </main>`,
 );
 console.log(`design: ${specimens.length} specimens → ${OUT}design.html`);
