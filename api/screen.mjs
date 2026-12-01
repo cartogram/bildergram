@@ -20,6 +20,7 @@
 // free plan's 10 ms of CPU.
 // ============================================================
 
+import { reportError } from "../kindle/lib/report.mjs";
 import { berlinDate, renderScreen } from "../kindle/lib/render.mjs";
 import { DEFAULT_DEVICE, DEVICES } from "../kindle/lib/devices.mjs";
 import { SCREENS } from "../kindle/lib/screens.mjs";
@@ -63,6 +64,7 @@ export async function GET(request) {
   } catch (err) {
     // Shows up in the Vercel function logs (e.g. Open-Meteo or yorck.de being down).
     console.error(`[screen] ${device} ${screen} ${date} failed:`, err);
+    await reportError(err, { fn: "screen", screen, device, date });
     return new Response(`render failed: ${err instanceof Error ? err.message : String(err)}`, { status: 502 });
   }
 }

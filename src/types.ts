@@ -14,6 +14,8 @@ interface HubSecrets {
   /** Bearer token for Fondfolio's orders-this-month endpoint (FONDFOLIO_URL); without it the card shows a dash. */
   FONDFOLIO_TOKEN?: string;
   FONDFOLIO_URL?: string;
+  /** Sentry DSN for the hub (src/monitoring.ts); without it, nothing is reported. */
+  SENTRY_DSN?: string;
 }
 
 /**

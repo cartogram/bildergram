@@ -23,6 +23,7 @@
 // ============================================================
 
 import { DEVICES, authenticateDevice, deviceById } from "../devices";
+import { kindleHeartbeat, reportDeviceLog } from "../monitoring";
 import { adminAuthorized, readJson, writeJson } from "../state";
 import type { AppEnv } from "../types";
 import { fitnessParam } from "./fitness";
@@ -247,6 +248,10 @@ export async function handleKindleDevice(request: Request, env: AppEnv): Promise
       history: history.slice(-500),
     };
     await writeJson(env, statusKey(id), status);
+
+    // Sentry: this Kindle's heartbeat, and any new warnings in its log.
+    kindleHeartbeat(env, id, config.checkinMinutes);
+    reportDeviceLog(env, id, previous?.log, status.log);
 
     // The exit flag is one-shot, so the next start from the library isn't
     // sent straight back out.

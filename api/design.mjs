@@ -10,6 +10,7 @@
 // Requires `x-renderer-token` to match RENDERER_TOKEN.
 // ============================================================
 
+import { reportError } from "../kindle/lib/report.mjs";
 import { encodePng, initRenderer, rasterize } from "../kindle/lib/eink.mjs";
 import { designData, designSpecimens, designTokens } from "../kindle/lib/specimens.mjs";
 
@@ -45,6 +46,7 @@ export async function GET(request) {
     return new Response(encodePng(rasterize(list[i].svg)), { headers: { "content-type": "image/png", "cache-control": "no-store" } });
   } catch (err) {
     console.error("[design] failed:", err);
+    await reportError(err, { fn: "design" });
     return new Response(`design failed: ${err instanceof Error ? err.message : String(err)}`, { status: 502 });
   }
 }

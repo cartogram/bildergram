@@ -3,6 +3,8 @@
   "name": "bildergram",
   "main": "./src/worker.ts",
   "compatibility_date": "2026-11-19",
+  // Sentry (src/monitoring.ts) needs AsyncLocalStorage.
+  "compatibility_flags": ["nodejs_compat"],
 
   // Kindle hub state (schedule config, last check-in) as small JSON objects.
   // The bucket name predates the hub; the binding name is what the code uses.
