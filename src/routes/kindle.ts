@@ -23,6 +23,7 @@
 // ============================================================
 
 import { DEVICES, authenticateDevice, deviceById } from "../devices";
+import { reportBack, reportDeviceLog, reportSilent } from "../monitoring";
 import { adminAuthorized, readJson, writeJson } from "../state";
 import type { AppEnv } from "../types";
 import { fitnessParam } from "./fitness";
@@ -119,6 +120,31 @@ export interface KindleStatus {
 
 const configKey = (device: string) => `kindle/${device}/config.json`;
 const statusKey = (device: string) => `kindle/${device}/status.json`;
+/** Set while a Kindle's silence has been reported (watchKindles), cleared by its next check-in. */
+const silentKey = (device: string) => `kindle/${device}/silent.json`;
+interface Silent {
+  /** The last check-in before the silence */
+  since: string;
+  reportedAt: string;
+}
+
+/**
+ * The cron trigger (every 15 minutes): a Kindle that hasn't checked in
+ * for more than two of its check-in intervals is reported to Sentry, once
+ * per silence.
+ */
+export async function watchKindles(env: AppEnv): Promise<void> {
+  for (const device of DEVICES) {
+    const status = await readJson<KindleStatus>(env, statusKey(device.id));
+    if (!status?.checkedInAt) continue;
+    const minutes = (Date.now() - Date.parse(status.checkedInAt)) / 60_000;
+    const { checkinMinutes } = await readConfig(env, device.id);
+    if (minutes <= 2 * checkinMinutes) continue;
+    if (await readJson<Silent>(env, silentKey(device.id))) continue;
+    await writeJson(env, silentKey(device.id), { since: status.checkedInAt, reportedAt: new Date().toISOString() });
+    reportSilent(env, device.id, device.name, status.checkedInAt, minutes);
+  }
+}
 const HISTORY_SECONDS = 7 * 86_400;
 
 export const DEFAULT_CONFIG: KindleConfig = {
@@ -257,6 +283,14 @@ export async function handleKindleDevice(request: Request, env: AppEnv): Promise
       history: history.slice(-500),
     };
     await writeJson(env, statusKey(id), status);
+
+    // Sentry: any new warnings in its log, and "back" after a reported silence.
+    reportDeviceLog(env, id, previous?.log, status.log);
+    const silent = await readJson<Silent>(env, silentKey(id));
+    if (silent) {
+      await env.DISPLAY_ASSETS.delete(silentKey(id));
+      reportBack(env, id, device.name, silent.since);
+    }
 
     // The exit flag is one-shot, so the next start from the library isn't
     // sent straight back out.

@@ -3,6 +3,8 @@
   "name": "bildergram",
   "main": "./src/worker.ts",
   "compatibility_date": "2026-11-19",
+  // Sentry (src/monitoring.ts) needs AsyncLocalStorage.
+  "compatibility_flags": ["nodejs_compat"],
 
   // Kindle hub state (schedule config, last check-in) as small JSON objects.
   // The bucket name predates the hub; the binding name is what the code uses.
@@ -21,10 +23,11 @@
     "FONDFOLIO_URL": "https://my.fondfolio.com/api/stats/orders-this-month"
   },
 
-  // No cron triggers: the Kindle checks in when it needs data. The explicit
-  // empty list removes the old 15-minute render schedule on deploy.
+  // Every 15 minutes the hub checks for Kindles that have gone quiet and
+  // reports them to Sentry (watchKindles, src/monitoring.ts). Screens are
+  // still rendered only when a Kindle checks in.
   "triggers": {
-    "crons": []
+    "crons": ["*/15 * * * *"]
   },
 
   // Admin SPA — the @cloudflare/vite-plugin maps the built client here

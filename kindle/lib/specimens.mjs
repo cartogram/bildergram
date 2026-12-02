@@ -23,7 +23,7 @@ import { fetchWeather } from "./modules/wetter.mjs";
 import { berlinDate } from "./render.mjs";
 import { sampleFitness, sampleProgramme } from "./samples.mjs";
 import { berlinParts, berlinToUtc, buildSchedule, tempelhofState } from "./schedule.mjs";
-import { boxSvg, moduleBox, moduleSvg, MODULES, SCREENS, tileAt } from "./screens.mjs";
+import { boxSvg, moduleBox, moduleSvg, MODULES, SCREENS, screenSvg, tileAt } from "./screens.mjs";
 
 // ------------------------------------------------------------------
 // Tokens
@@ -88,6 +88,8 @@ export function designTokens() {
       { name: "circleLabel(cx, cy, str)", use: `A letter in a ${CIRCLE_LABEL.d} circle at the pills' text size: a cinema.` },
       { name: "clipText(x, y, str, style, w)", use: `A line cut mid-word to fit w, ended in the ELLIPSIS: three periods set ${Math.abs(ELLIPSIS.spacing).toFixed(3)} em closer, about two thirds of the “…” glyph. The medium Kino titles.` },
       { name: "statRow(x, y, w, label, parts)", use: `A label left, a bold value right (${STAT.value.size}, ${STAT.lead} apart): the exercise legend; the weather's next days read the same.` },
+      { name: "errorState(box, str, opts)", use: "A card whose source failed this time (Wetter, Kino): the empty state's look under the card's title; the rest of the screen still renders." },
+      { name: "emptyState(box, str, opts)", use: "What a card says when there's nothing to show: body size, regular, muted, the first line where a card's content starts, aligned like the tile's title (Kino left, Matt and Fiona centered)." },
       { name: "firstBaseline(size)", use: "Where a tile's first line goes, so every tile's top line aligns." },
       { name: "weatherIcon(code, x, y, size)", use: "The WMO weather icons, stroked, on a 100-unit grid." },
       { name: "Feld gauge", use: `${GAUGE_STEPS} dots on a half circle from the last opening/closing to the next, the time still to go in ink; an "n" when open, a "u" when closed. Pasted by the Kindle per step.` },
@@ -212,7 +214,7 @@ export function designSpecimens(data) {
 
   // Cards: each [module, cols, rows, opts, data, mode, caption], laid out left to right on the real
   // cells; a row wider than the grid continues as another specimen.
-  const cards = (title, sub, all) => {
+  const cards = (title, sub, all, group = "Cards") => {
     const lines = [[]];
     let used = 0;
     for (const c of all) {
@@ -220,12 +222,12 @@ export function designSpecimens(data) {
       lines[lines.length - 1].push(c);
       used += c[1];
     }
-    lines.forEach((list, i) => cardLine(lines.length > 1 ? `${title} (${i + 1}/${lines.length})` : title, sub, list));
+    lines.forEach((list, i) => cardLine(lines.length > 1 ? `${title} (${i + 1}/${lines.length})` : title, sub, list, group));
   };
-  const cardLine = (title, sub, list) => {
+  const cardLine = (title, sub, list, group) => {
     const rs = Math.max(...list.map((c) => c[2]));
     const h = cell(0, 0, 1, rs).h + 2 * GRID.marginY + 34;
-    specimen("Cards", title, sub, h, () => {
+    specimen(group, title, sub, h, () => {
       let svg = "";
       let col = 0;
       for (const [module, cols, r, opts = {}, d = data, mode = "full", caption = ""] of list) {
@@ -326,5 +328,41 @@ export function designSpecimens(data) {
     ["fitness", 1, 2, { variant: "person", person: "Fiona", tone: "dark" }, data, "full", "Fiona"],
     ["fitness", 1, 2, { variant: "person", person: "Matt", tone: "dark" }, { ...data, fitness: { people: [] } }, "full", "no data yet"],
   ]);
+
+  // ---------------- States (feat/card-states): empty, error and stale, as they are today ----------------
+  const fewDaysAgo = new Date(data.now - 4 * 86_400_000 - 3 * 3_600_000).toISOString();
+  const stale = { ...data, fitness: { people: data.fitness.people.map((p) => ({ ...p, syncedAt: fewDaysAgo })) } };
+  cards("Empty", "Today: what a card shows when there is nothing to show", [
+    ["kino", 1, 2, { tone: "light" }, noFilms, "full", "kino · medium, no screenings"],
+    ["kino", 1, 3, { tone: "light" }, noFilms, "full", "kino · tall, no screenings"],
+    ["fitness", 1, 2, { variant: "person", person: "Matt", tone: "dark" }, { ...data, fitness: { people: [] } }, "full", "fitness · never synced"],
+  ], "States");
+  cards("Stale", "Today: exercise last synced 4 days ago looks the same as fresh (no “Stand”)", [
+    ["fitness", 1, 2, { variant: "person", person: "Matt", tone: "dark" }, stale, "full", "fitness · synced 4 days ago"],
+    ["fitness", 1, 2, { variant: "person", person: "Matt", tone: "dark" }, data, "full", "fitness · synced now"],
+    ["datum", 1, 1, { tone: "dark" }, {}, "fallback", "datum · no connection"],
+  ], "States");
+  // Errors: a failing source only quietens its own card (render.mjs); the rest of the screen renders.
+  const noWeather = { ...data, wetter: { error: "Open-Meteo returned 503" } };
+  const noKino = { ...data, kino: { programme: { cinemas: [], error: "yorck.de returned 503" }, from: "18:00" } };
+  cards("Error", "A failing source shows on its own card only — the same look as the empty state; the next check-in tries again. One cinema failing just leaves it out of the list", [
+    ["wetter", 1, 2, { variant: "mixed", tone: "fill" }, noWeather, "full", "wetter · Open-Meteo failed"],
+    ["kino", 1, 2, { tone: "light" }, noKino, "full", "kino · medium, every cinema failed"],
+    ["kino", 1, 3, { tone: "light" }, noKino, "full", "kino · tall"],
+  ], "States");
+  // No connection: the Kindle can't reach the hub, so it shows the prebuilt fallback (the Feld still drawn by the Kindle).
+  out.push({
+    group: "States",
+    title: "No connection",
+    sub: "The Kindle can't reach the hub (Wi-Fi, or the hub down): without today's base it shows the prebuilt fallback; the Feld is still drawn by the Kindle",
+    h: 1072,
+    svg: screenSvg("matt", { ...data, tempelhof: tempelhofState(events, data.now) }, "fallback").replace("</svg>", tileFeld() + "</svg>"),
+  });
   return out;
+
+  /** The Feld as the Kindle draws it over the fallback. */
+  function tileFeld() {
+    const b = SCREENS.matt.boxes.find((x) => x.module === "tempelhof");
+    return boxSvg(b, moduleSvg(b, { ...data, tempelhof: tempelhofState(events, data.now) }, "full"));
+  }
 }

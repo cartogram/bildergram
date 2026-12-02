@@ -10,7 +10,7 @@
 // (both, as many days as fit).
 // ============================================================
 
-import { deNumber, deWeekdayShort, firstBaseline, STAT, text, TILE_INK, TILE_TYPE, weatherIcon, width } from "../design.mjs";
+import { deNumber, deWeekdayShort, errorState, firstBaseline, STAT, text, TILE_INK, TILE_TYPE, weatherIcon, width } from "../design.mjs";
 
 export const id = "wetter";
 export const cadence = "hourly";
@@ -119,6 +119,8 @@ function dayRows(box, w, bottom, minY) {
  *               to the bottom, the space between them.
  */
 export function render(box, w) {
+  // The source failed (render.mjs): the title, then the shared error state.
+  if (!w || w.error) return text(0, firstBaseline(TILE_TYPE.label.size), "Tempelhof", TILE_TYPE.label) + errorState(box, "Wetter gerade nicht erreichbar");
   const statsY = 200;
   const VAL_GAP = 32;
   const stat = (y, label, value) => text(0, y, label, TILE_TYPE.label) + text(0, y + VAL_GAP, value, { ...STAT.value, ink: TILE_INK.muted });

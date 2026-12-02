@@ -10,6 +10,7 @@
 // `x-renderer-token` = RENDERER_TOKEN, like api/screen.mjs.
 // ============================================================
 
+import { reportError } from "../kindle/lib/report.mjs";
 import { berlinDate } from "../kindle/lib/render.mjs";
 import { fetchProgramme, fetchTmdbId, fetchWatched, filmsOf } from "../kindle/lib/kino.mjs";
 
@@ -36,6 +37,7 @@ export async function GET(request) {
     return Response.json({ films: out, watched: watched ? watched.size : null, fetchedAt: programme.fetchedAt });
   } catch (err) {
     console.error("[films] failed:", err);
+    await reportError(err, { fn: "films" });
     return new Response(`films failed: ${err instanceof Error ? err.message : String(err)}`, { status: 502 });
   }
 }

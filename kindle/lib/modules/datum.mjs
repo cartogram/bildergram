@@ -8,7 +8,7 @@
 // Cadence: daily.
 // ============================================================
 
-import { deDateLong, deNumber, exactWidth, firstBaseline, pill, PILL, STAT, text, TILE_INK_DARK, TILE_TYPE, width } from "../design.mjs";
+import { deDateLong, deNumber, emptyState, exactWidth, firstBaseline, pill, PILL, STAT, text, TILE_INK_DARK, TILE_TYPE, width } from "../design.mjs";
 import { dayOfYear, isoWeek, lifeDay, lifeWeek } from "./zeit.mjs";
 
 export const id = "datum";
@@ -27,10 +27,8 @@ export function render(box, { date, battery, updating = false }) {
   const bottom = updating ? "Aktualisiere …" : battery != null ? `Akku ${battery} %` : "";
   let svg = bottom ? pill(0, box.h - (PILL.h - PILL.above), bottom, { fill: P.ink, ink: P.paper }).svg : "";
   const first = firstBaseline(TILE_TYPE.label.size);
-  if (!date) {
-    return svg + text(0, first, "Keine Verbindung", TILE_TYPE.label, ink("ink")) +
-      text(0, first + 38, "Power-Taste drücken", TILE_TYPE.small, ink("muted"));
-  }
+  // No connection yet (the prebuilt fallback): the shared empty state, from the tile's first line.
+  if (!date) return svg + emptyState(box, ["Keine Verbindung", "Power-Taste drücken"], { ink: P.muted, top: firstBaseline(TILE_TYPE.body.size) });
   // "Dienstag, 24. November" → the weekday, the day large, the month.
   const [, weekday, day, month] = deDateLong(date).match(/^(\S+), (\d+)\. (.+)$/);
   return (

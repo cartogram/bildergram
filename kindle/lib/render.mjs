@@ -40,9 +40,13 @@ export async function screenData(id, {
   const data = { date, battery };
   const jobs = [];
   if (modules.has("wetter")) {
+    // A failing source only affects its own card (its error state); the rest of the screen renders.
     jobs.push(fetchWeather().then((w) => {
       data.wetter = w;
       data.updated = { wetter: deTime(w.fetchedAt) };
+    }, (err) => {
+      console.error("[wetter] failed:", err);
+      data.wetter = { error: String(err?.message ?? err) };
     }));
   }
   if (modules.has("kino")) {
@@ -52,9 +56,16 @@ export async function screenData(id, {
     // Drop films already seen on Letterboxd or hidden by hand; only this
     // listing's films (that date, from `from`) are looked up.
     jobs.push(fetchProgramme(cinemas)
-      .then((p) => withoutSeen(p, { letterboxd, hidden, keep: (s) => s.date === listing.date && s.time >= from }))
+      // If Letterboxd or a film page fails, show the films unfiltered rather than none.
+      .then((p) => withoutSeen(p, { letterboxd, hidden, keep: (s) => s.date === listing.date && s.time >= from }).catch((err) => {
+        console.error("[kino] Letterboxd filter skipped:", err);
+        return p;
+      }))
       .then((p) => {
         data.kino = { programme: p, from, updated: deTime(p.fetchedAt), ...listing };
+      }, (err) => {
+        console.error("[kino] failed:", err);
+        data.kino = { programme: { cinemas: [], error: String(err?.message ?? err) }, from, ...listing };
       }));
   }
   if (modules.has("ausdruck")) data.ausdruck = entryFor(date);

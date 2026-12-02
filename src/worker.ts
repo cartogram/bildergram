@@ -6,12 +6,15 @@
 // screen and the goals, and shows the Design. Everything else is the SPA.
 // ============================================================
 
+import * as Sentry from "@sentry/cloudflare";
+import { sentryOptions } from "./monitoring";
+import type { AppEnv } from "./types";
 import { handleDesignAdmin } from "./routes/design";
 import { handleFitnessAdmin, handleFitnessPhone } from "./routes/fitness";
-import { handleKindleAdmin, handleKindleDevice } from "./routes/kindle";
+import { handleKindleAdmin, handleKindleDevice, watchKindles } from "./routes/kindle";
 import { handlePhotoForRenderer, handlePhotosAdmin } from "./routes/photos";
 
-export default {
+export default Sentry.withSentry((env: Env) => sentryOptions(env as AppEnv), {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
 
@@ -43,4 +46,9 @@ export default {
     // Admin SPA (static assets, single-page-application fallback).
     return env.ASSETS.fetch(request);
   },
-} satisfies ExportedHandler<Env>;
+
+  /** Every 15 minutes (wrangler.jsonc): report Kindles that have gone quiet (src/monitoring.ts). */
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await watchKindles(env as AppEnv);
+  },
+} satisfies ExportedHandler<Env>);

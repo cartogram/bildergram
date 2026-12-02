@@ -11,7 +11,7 @@
 // Cadence: hourly (a workout should show up within the hour).
 // ============================================================
 
-import { deNumber, firstBaseline, STAT, statRow, text, TILE_INK, TILE_INK_DARK, TILE_TYPE } from "../design.mjs";
+import { deNumber, emptyState, firstBaseline, STAT, statRow, text, TILE_INK, TILE_INK_DARK, TILE_TYPE } from "../design.mjs";
 
 export const id = "fitness";
 export const cadence = "hourly";
@@ -95,7 +95,8 @@ function personTile(box, person, name, date) {
   // Inverted on a dark tile.
   const P = box.tone === "dark" ? TILE_INK_DARK : TILE_INK;
   let svg = text(box.w / 2, top + firstBaseline(TILE_TYPE.label.size), name, { ...TILE_TYPE.label, ink: P.ink }, { anchor: "middle" });
-  if (!person?.syncedAt) return svg + text(box.w / 2, top + 80, "Noch keine Daten", { ...TILE_TYPE.small, ink: P.muted }, { anchor: "middle" });
+  // Centered, like the name above it.
+  if (!person?.syncedAt) return svg + emptyState(box, "Noch keine Daten", { ink: P.muted, center: true });
 
   const week = weekOf(date);
   const weekTotal = week.reduce((sum, d) => sum + (person.days[d] ?? 0), 0);

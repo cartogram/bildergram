@@ -19,7 +19,9 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@resvg/resvg-wasm": "^2.6.2"
+    "@resvg/resvg-wasm": "^2.6.2",
+    "@sentry/cloudflare": "11.13.0",
+    "@sentry/node": "11.13.0"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.0.0",

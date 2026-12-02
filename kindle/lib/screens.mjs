@@ -104,7 +104,10 @@ export const deviceBoxes = (id) => SCREENS[id].boxes.filter((b) => DEVICE_MODULE
 
 /** Placeholder for a server module when the Kindle has no downloaded screen (the date tile says why). */
 function placeholder(box, module) {
-  return text(0, firstBaseline(TILE_TYPE.label.size), box.person ?? LABELS[module], { ...TILE_TYPE.label, ink: box.tone === "dark" ? "#aaaaaa" : TILE_INK.muted });
+  // The tile's title where the card puts it: centered for a person (like the name on their rings), else left.
+  const ink = { ...TILE_TYPE.label, ink: box.tone === "dark" ? "#aaaaaa" : TILE_INK.muted };
+  const y = firstBaseline(TILE_TYPE.label.size);
+  return box.person ? text(box.w / 2, y, box.person, ink, { anchor: "middle" }) : text(0, y, LABELS[module], ink);
 }
 
 /** A tile: its background, then `inner` (module coordinates) placed in its content box. */
