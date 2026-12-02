@@ -885,6 +885,86 @@ input[type="number"] {
   color: var(--accent);
 }
 
+/*
+ * The loading spinner (main.ts loadingHtml): the dashboard's 3 × 3 tiles,
+ * brightening in a wave from the top left corner, over its label.
+ */
+.loading {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 28px 0;
+  color: var(--muted);
+}
+
+.loading.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+}
+
+.spinner {
+  display: grid;
+  grid-template-columns: repeat(3, 6px);
+  grid-auto-rows: 6px;
+  gap: 2px;
+}
+
+.loading.inline .spinner {
+  grid-template-columns: repeat(3, 4px);
+  grid-auto-rows: 4px;
+  gap: 1.5px;
+}
+
+.spinner i {
+  border-radius: 1.5px;
+  background: currentColor;
+  opacity: 0.18;
+  animation: tile-wave 1.4s ease-in-out infinite;
+  animation-delay: calc(var(--d) * 0.12s);
+}
+
+@keyframes tile-wave {
+  0%,
+  60%,
+  100% {
+    opacity: 0.18;
+  }
+  25% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The tiles all breathe together, slowly, instead of the wave. */
+  .spinner i {
+    animation-duration: 2.4s;
+    animation-delay: 0s;
+  }
+}
+
+/* A whole page loading: the spinner in the middle of the frame. */
+.page-loading {
+  display: grid;
+  place-items: center;
+  min-height: 50vh;
+}
+
+/* The Kindle's screen while it renders: the outline already drawn, the spinner in its screen. */
+.screen-placeholder {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1448 / 1072;
+  border: 1px solid rgba(228, 234, 200, 0.14);
+  border-radius: 6px;
+}
+
+/* On the Design view's white specimen boxes, the spinner in a gray that shows on paper. */
+.specimen .preview .loading {
+  color: #6b6860;
+}
+
 /* An empty state (no check-in yet): centred, a label over a short line of explanation. */
 .empty {
   display: grid;

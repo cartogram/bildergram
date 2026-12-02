@@ -174,6 +174,16 @@ function ago(iso: string): string {
 // Views
 // ------------------------------------------------------------------
 
+/**
+ * The loading spinner: the dashboard's 3 × 3 tiles brightening in a
+ * diagonal wave (styles.css .spinner), over what's loading, in the meta
+ * style. `inline` sets it on a line of text, such as Uploading….
+ */
+function loadingHtml(label: string, inline = false): string {
+  const tiles = Array.from({ length: 9 }, (_, i) => `<i style="--d:${(i % 3) + Math.floor(i / 3)}"></i>`).join("");
+  return `<div class="loading${inline ? " inline" : ""}" role="status"><span class="spinner" aria-hidden="true">${tiles}</span><span class="meta">${escapeHtml(label)}</span></div>`;
+}
+
 /** The Kindles in the side nav; replaced by the hub's list once a Kindle page loads. */
 let devices: DeviceInfo[] = [
   { id: "kindle_01", name: "Matt" },
@@ -419,7 +429,8 @@ async function fillPeek(deviceId: string): Promise<void> {
   const name = devices.find((d) => d.id === deviceId)?.name ?? deviceId;
   const show = () => (body.innerHTML = kindleFrame(name));
   if (peekUrl && peekUrlDevice === deviceId) return void show();
-  body.innerHTML = `<p class="muted">Rendering…</p>`;
+  body.innerHTML = `<div class="kindle"><span class="kindle-button" aria-hidden="true"></span>
+      <div class="screen-placeholder">${loadingHtml(`Rendering ${name}'s screen`)}</div></div>`;
   // The page draws itself twice as it loads; one render per Kindle, which fills whichever panel is there when it's done.
   if (peekLoading === deviceId) return;
   peekLoading = deviceId;
@@ -604,7 +615,7 @@ const LETTERBOXD_DECAL = `<svg class="lbx-decal" viewBox="0 0 500 500" width="22
 
 function filmsHtml(c: KindleConfig): string {
   // The film list first; Letterboxd, with its switch on the same line, at the bottom.
-  return `<div id="films" class="films"><p class="muted">Loading films…</p></div>
+  return `<div id="films" class="films">${loadingHtml("Loading films")}</div>
     <div class="letterboxd">
       <label class="lbx-user">${LETTERBOXD_DECAL}<input type="text" id="lbx-user" value="${escapeHtml(c.kino.letterboxdUser)}" placeholder="Letterboxd user" aria-label="Letterboxd user" title="Letterboxd user" autocomplete="off" spellcheck="false"></label>
       <label class="check"><input type="checkbox" id="lbx-hide" ${c.kino.hideSeen ? "checked" : ""}> Exclude watched films</label>
@@ -673,7 +684,7 @@ function render(state: AdminState): void {
         ${band({
           meta: "Body Moving",
           needs: "fitness",
-          body: `<div id="fitness-body"><p class="muted">Loading…</p></div>`,
+          body: `<div id="fitness-body">${loadingHtml("Loading goals")}</div>`,
         })}
       </form>
 
@@ -841,7 +852,7 @@ async function load(): Promise<void> {
     return;
   }
   const pending = devices.find((d) => d.id === currentDevice)?.name ?? "";
-  app.innerHTML = layout(currentDevice, pending, `<p class="muted">Loading…</p>`);
+  app.innerHTML = layout(currentDevice, pending, `<div class="page-loading">${loadingHtml("Loading")}</div>`);
   bindLogout();
   try {
     const res = await api(withDevice("/api/admin/kindle"));
@@ -925,7 +936,7 @@ function designHtml(d: DesignInfo): string {
         .filter(({ s }) => s.group === group)
         .map(({ s, i }) => `<figure class="specimen">
           <figcaption><strong>${escapeHtml(s.title)}</strong> <span class="muted">${escapeHtml(s.sub)}</span></figcaption>
-          <div class="preview" id="specimen-${i}" style="aspect-ratio: 1448 / ${s.h}"><p class="muted">Rendering…</p></div>
+          <div class="preview" id="specimen-${i}" style="aspect-ratio: 1448 / ${s.h}">${loadingHtml("Rendering")}</div>
         </figure>`)
         .join("")}
     </section>`,
@@ -963,7 +974,7 @@ async function loadDesign(): Promise<void> {
   }
   for (const u of designUrls) URL.revokeObjectURL(u);
   designUrls = [];
-  app.innerHTML = layout("design", "Design", `<div id="design"><p class="muted">Loading the design…</p></div>`);
+  app.innerHTML = layout("design", "Design", `<div id="design"><div class="page-loading">${loadingHtml("Loading the design")}</div></div>`);
   bindLogout();
   const box = document.getElementById("design")!;
   try {
@@ -1118,7 +1129,7 @@ function bindPhotoDialog(): void {
   upload.addEventListener("click", async () => {
     if (!photoSource) return;
     upload.disabled = true;
-    status.textContent = "Uploading…";
+    status.innerHTML = loadingHtml("Uploading", true);
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
     if (!blob) {
       status.textContent = "Couldn't prepare the photo.";
@@ -1160,7 +1171,7 @@ async function loadFotos(): Promise<void> {
   }
   for (const u of photoUrls) URL.revokeObjectURL(u);
   photoUrls = [];
-  app.innerHTML = layout("fotos", "Photos", `<div id="fotos"><p class="muted">Loading the photos…</p></div>`);
+  app.innerHTML = layout("fotos", "Photos", `<div id="fotos"><div class="page-loading">${loadingHtml("Loading the photos")}</div></div>`);
   bindLogout();
   const box = document.getElementById("fotos")!;
   let photos: Photo[];
