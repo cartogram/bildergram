@@ -19,6 +19,8 @@ export const sentryOptions = (env: AppEnv) => ({
   enabled: Boolean(env.SENTRY_DSN),
   environment: "production",
   tracesSampleRate: 0,
+  // Messages (the Kindle log warnings) carry no stack trace, so their title is the message itself.
+  attachStacktrace: false,
   // Personal data stays off (the SDK's default); request headers are dropped below as well.
   beforeSend(event: Sentry.ErrorEvent) {
     if (event.request) {
@@ -79,7 +81,9 @@ export function reportDeviceLog(env: AppEnv, device: string, previousLog: string
       scope.setTag("source", "kindle-log");
       scope.setFingerprint(["kindle-log", device, message.replace(/\d+/g, "N")]);
       scope.setExtra("line", line);
-      Sentry.captureMessage(message);
+      // The culprit and title name the Kindle and the line, not the SDK frame that sent it.
+      scope.setTransactionName(`kindle-log ${device}`);
+      Sentry.captureMessage(`${device}: ${message}`);
     });
   }
 }
