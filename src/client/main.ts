@@ -278,6 +278,9 @@ function bindLogo(): void {
 /** Lucide's layout-dashboard, at the right of Design in the nav. */
 const DESIGN_ICON = `<svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>`;
 
+/** Lucide's images, at the right of Photos in the nav. */
+const PHOTOS_ICON = `<svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/></svg>`;
+
 /** Lucide's book, at the right of each device in the nav. */
 const DEVICE_ICON = `<svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>`;
 
@@ -295,7 +298,10 @@ function layout(active: string, title: string, body: string): string {
           <h2 class="nav-heading">Devices</h2>
           ${devices.map((d, i) => `<a class="nav-link" href="#${escapeHtml(deviceSlug(d))}"${current(d.id === active)}><span class="nav-num">${String(i + 1).padStart(2, "0")}</span>${escapeHtml(d.name)}${DEVICE_ICON}</a>`).join("")}
         </nav>
-        <button type="button" class="nav-button" data-add-photo>Add photos</button>
+        <div class="nav-photos">
+          <a class="nav-link" href="#fotos"${current(active === "fotos")}>Photos${PHOTOS_ICON}</a>
+          <button type="button" class="nav-button" data-add-photo>Add photos</button>
+        </div>
         <div class="nav-foot">
           <button type="button" class="nav-button" id="logout">Forget token</button>
           <a class="nav-link" href="#design"${current(active === "design")}>Design${DESIGN_ICON}</a>
@@ -364,7 +370,7 @@ function deviceInfoHtml(state: AdminState): string {
     row("Screen", screen, "span-3"),
     row("Checks in", `every ${state.config.checkinMinutes} min`),
     // In the Status column's last row, level with Jailbreak.
-    `<div class="exit-row"><dt>Kindle UI</dt><dd>${exitHtml(state.config.exit)}</dd></div>`,
+    exitHtml(state.config.exit),
   ].join("");
   return `<div class="specs">
       <section><h2>Device</h2><dl class="facts">${hardware}</dl></section>
@@ -379,13 +385,19 @@ function deviceInfoHtml(state: AdminState): string {
  * here straight away, not with the page's Save.
  */
 function exitHtml(pending: boolean): string {
-  return `<div class="device-exit">
-      ${pending
-        ? `<p><span class="ok">Exits at the next check-in.</span> The normal Kindle UI comes back then.</p>
-           <button type="button" class="ghost" data-exit="0">Cancel</button>`
-        : `<p>Stops the dashboard at the next check-in and brings back the normal Kindle UI.</p>
-           <button type="button" class="ghost" data-exit="1">Exit dashboard</button>`}
-      <span class="error" id="exit-msg"></span>
+  const tip = pending
+    ? "The dashboard stops at the next check-in and the normal Kindle UI comes back. Cancel to keep it running."
+    : "Stops the dashboard at the next check-in and brings back the normal Kindle UI.";
+  return `<div class="exit-row">
+      <dt>Kindle UI
+        <span class="help" tabindex="0" aria-describedby="exit-tip">?<span class="tip" role="tooltip" id="exit-tip">${tip}</span></span>
+      </dt>
+      <dd>
+        <span class="error" id="exit-msg"></span>
+        ${pending
+          ? `<button type="button" class="ghost" data-exit="0">Cancel exit</button>`
+          : `<button type="button" class="ghost" data-exit="1">Exit dashboard</button>`}
+      </dd>
     </div>`;
 }
 
@@ -689,7 +701,7 @@ function render(state: AdminState): void {
       </form>
 
       <div class="savebar">
-        <span id="save-msg" class="muted">Changes reach the Kindle at its next check-in; press its power button to apply them now.</span>
+        <span id="save-msg" class="muted">Applies at the next check-in</span>
         <button type="button" id="save">Save</button>
       </div>`);
 
@@ -780,7 +792,7 @@ async function saveGoals(): Promise<string | null> {
   }
   const res = await api("/api/admin/fitness", { method: "PUT", body: JSON.stringify({ goals }), headers: { "content-type": "application/json" } });
   const body = (await res.json().catch(() => ({}))) as { people?: FitnessPerson[]; error?: string };
-  return res.ok && body.people ? null : `Goals: ${body.error ?? `HTTP ${res.status}`}`;
+  return res.ok && body.people ? null : `Goals not saved: ${body.error ?? `HTTP ${res.status}`}`;
 }
 
 function bindForm(state: AdminState): void {
@@ -830,13 +842,13 @@ function bindForm(state: AdminState): void {
         body: JSON.stringify(c),
       });
       const body = (await res.json().catch(() => ({}))) as { config?: KindleConfig; error?: string };
-      if (!res.ok || !body.config) throw new Error(body.error ?? `Save failed (${res.status})`);
+      if (!res.ok || !body.config) throw new Error(body.error ?? `Couldn't save (${res.status})`);
       draft = body.config;
       state.config = body.config;
       render(state);
       const after = document.getElementById("save-msg")!;
       after.className = goalsError ? "error" : "ok";
-      after.textContent = goalsError ?? "Saved. Press the Kindle's power button to apply now, or it applies at the next check-in.";
+      after.textContent = goalsError ?? "Saved · press the power button to apply now";
     } catch (err) {
       if ((err as Error).message === "unauthorized") return;
       msg.className = "error";
@@ -1059,7 +1071,6 @@ function photoDialogHtml(): string {
           <h2 id="photo-dialog-title">Add a photo</h2>
           <button type="submit" class="ghost" value="close">Close</button>
         </header>
-        <p class="band-desc">Shown in the Foto tile on Matt's screen, one photo a day. It's prepared here as the Kindle will show it: cropped to the tile (${PHOTO_W} × ${PHOTO_H}), grayscale and dithered to the 16 grays.</p>
         <label class="inline">Photo <input type="file" id="photo-file" accept="image/*"></label>
         <div id="photo-edit" class="photo-edit" hidden>
           <canvas id="photo-canvas" class="photo-preview" width="${PHOTO_W}" height="${PHOTO_H}"></canvas>
@@ -1067,7 +1078,7 @@ function photoDialogHtml(): string {
           <label class="inline">Crop top–bottom <input type="range" id="photo-y" min="0" max="100" value="30"></label>
         </div>
         <footer class="modal-foot">
-          <a href="#fotos" class="muted" id="photo-library">All photos</a>
+          <a href="#fotos" class="nav-link" id="photo-library">All photos</a>
           <span class="muted" id="photo-status"></span>
           <button type="button" id="photo-upload" disabled>Upload</button>
         </footer>
@@ -1151,17 +1162,26 @@ function bindPhotoDialog(): void {
   });
 }
 
+/** The library: a grid of square cards, the first one adding a photo (no band: the grid is the page; the count is in the title). */
 function photosHtml(photos: Photo[]): string {
-  return `
-    ${band({
-      meta: "Library",
-      action: `<button type="button" data-add-photo>Add a photo</button>`,
-      body: photos.length ? `<ul class="photos">${photos
-        .map((p) => `<li><div class="photo-thumb" id="thumb-${escapeHtml(p.id)}"></div>
-          <span>${escapeHtml(p.name || "Photo")}</span> <span class="muted">${escapeHtml(berlinTime(p.added))}</span>
-          <button type="button" class="ghost" data-delete="${escapeHtml(p.id)}">Delete</button></li>`)
-        .join("")}</ul>` : `<p class="muted">No photos yet: the tile shows its placeholder.</p>`,
-    })}`;
+  const add = `<li><button type="button" class="photo-add" data-add-photo>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      <span class="meta">Add a photo</span>
+    </button></li>`;
+  return `<section class="library">
+      <ul class="photos">${add}${photos
+        .map((p) => `<li class="photo-card">
+          <div class="photo-thumb" id="thumb-${escapeHtml(p.id)}"></div>
+          <div class="photo-foot">
+            <div class="photo-text">
+              <span class="photo-name" title="${escapeHtml(p.name || "Photo")}">${escapeHtml(p.name || "Photo")}</span>
+              <span class="photo-date">${escapeHtml(berlinTime(p.added))}</span>
+            </div>
+            <button type="button" class="ghost" data-delete="${escapeHtml(p.id)}">Delete</button>
+          </div>
+        </li>`)
+        .join("")}</ul>
+    </section>`;
 }
 
 async function loadFotos(): Promise<void> {
@@ -1184,6 +1204,9 @@ async function loadFotos(): Promise<void> {
     return;
   }
   box.innerHTML = photosHtml(photos);
+  // The count beside the title on the frame line: "Photos (3)".
+  const title = document.querySelector(".top h1");
+  if (title) title.textContent = `Photos (${photos.length})`;
 
   // The list: thumbnails (they need the auth header) and delete buttons.
   for (const p of photos) {

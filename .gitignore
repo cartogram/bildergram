@@ -27,3 +27,6 @@ kindle/dist/
 .vercel
 .env*
 .worktrees
+
+# The hub's photos, copied for the gallery (personal; never committed)
+kindle/photos/

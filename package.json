@@ -11,6 +11,7 @@
     "deploy": "vite build && wrangler deploy",
     "types": "wrangler types",
     "glyphs": "node tools/gen-glyphs.mjs",
+    "icons": "node tools/gen-icons.mjs",
     "kindle:build": "node kindle/build.mjs",
     "kindle:install": "sh kindle/install.sh",
     "kindle:gallery": "node kindle/gallery.mjs",

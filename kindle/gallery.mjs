@@ -4,9 +4,11 @@
 // review (`npm run kindle:gallery`). Writes
 // kindle/dist/gallery/index.html and one PNG per screen, at the
 // panel's real size and 16 gray levels (landscape, unrotated).
+// The Foto tile shows the photos in kindle/photos/*.png (gitignored;
+// copies of the hub's prepared photos), or its placeholder without any.
 // ============================================================
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { deDateLong, deTime } from "./lib/design.mjs";
 import { encodePng, initRenderer, rasterize } from "./lib/eink.mjs";
@@ -21,10 +23,12 @@ import { berlinParts, berlinToUtc, buildSchedule, tempelhofState } from "./lib/s
 import { SCREENS, boxSvg, moduleBox, moduleSvg, screenSvg, tileAt } from "./lib/screens.mjs";
 import { cell, TILE_PAD } from "./lib/design.mjs";
 import * as wetter from "./lib/modules/wetter.mjs";
+import * as foto from "./lib/modules/foto.mjs";
 import { svgOpen, W, H } from "./lib/eink.mjs";
 import { sampleProgramme } from "./lib/samples.mjs";
 
 const OUT = fileURLToPath(new URL("./dist/gallery/", import.meta.url));
+const PHOTOS = fileURLToPath(new URL("./photos/", import.meta.url));
 mkdirSync(OUT, { recursive: true });
 
 await initRenderer();
@@ -68,8 +72,15 @@ const fitnessScenes = [
 
 const programmeSample = sampleProgramme(date);
 
+// The hub's photos (already cropped, gray and dithered), embedded like the renderer does.
+const photos = existsSync(PHOTOS)
+  ? readdirSync(PHOTOS).filter((f) => f.endsWith(".png")).sort()
+    .map((f) => ({ href: `data:image/png;base64,${readFileSync(PHOTOS + f).toString("base64")}` }))
+  : [];
+const photo = (i) => (photos.length ? photos[i % photos.length] : undefined);
+
 // Sample listing and minutes so every tile is full at any hour (yorck.de drops screenings once they start).
-const full = { ...base, kino: { ...base.kino, programme: programmeSample }, fitness: fitnessScenes[1] };
+const full = { ...base, kino: { ...base.kino, programme: programmeSample }, fitness: fitnessScenes[1], foto: photo(0) };
 const feldAt = (h, mi) => tempelhofState(events, at(h, mi));
 // The entry with the most Wörter, to check the card fits them.
 const ausdruecke = loadAusdruecke();
@@ -78,9 +89,9 @@ const mostWords = ausdruecke.reduce((a, b) => ((b.woerter?.length ?? 0) > (a.woe
 const scenes = [
   { id: "matt", when: "07:30", note: "sample listing and minutes", data: { ...full, tempelhof: feldAt(7, 30) } },
   { id: "fiona", when: "07:30", note: "sample minutes", data: { ...full, tempelhof: feldAt(7, 30) } },
-  { id: "matt", when: "05:30", note: "Feld closed", data: { ...full, tempelhof: feldAt(5, 30) } },
+  { id: "matt", when: "05:30", note: "Feld closed", data: { ...full, tempelhof: feldAt(5, 30), foto: photo(1) } },
   { id: "fiona", when: "07:30", note: "the Ausdruck with the most Wörter", data: { ...full, ausdruck: mostWords } },
-  { id: "matt", when: "22:30", note: "Kino shows tomorrow's listing", data: { ...full, kino: { ...full.kino, day: "morgen" }, tempelhof: feldAt(22, 30) } },
+  { id: "matt", when: "22:30", note: "Kino shows tomorrow's listing", data: { ...full, kino: { ...full.kino, day: "morgen" }, tempelhof: feldAt(22, 30), foto: photo(2) } },
   { id: "fiona", when: "07:30", note: "no exercise data yet / stale sync", data: { ...full, fitness: fitnessScenes[2] } },
   { id: "matt", when: "07:30", note: "no connection (fallback)", data: {}, mode: "fallback" },
   { id: "fiona", when: "07:30", note: "no connection (fallback)", data: {}, mode: "fallback" },
@@ -92,6 +103,18 @@ const cards = scenes.map((s, i) => {
   writeFileSync(`${OUT}${file}`, encodePng(rasterize(screenSvg(s.id, s.data, s.mode ?? "full"))));
   return { file, title: `${SCREENS[s.id].name}`, sub: `${s.when}${s.note ? ` · ${s.note}` : ""}` };
 });
+
+// Every photo in its tile, then the placeholder.
+{
+  let svg = svgOpen(W, H);
+  [...photos, undefined].slice(0, 9).forEach((p, i) => {
+    const b = tileAt("foto", [i % 3, Math.floor(i / 3), 1, 1], { tone: "bleed" });
+    svg += boxSvg(b, foto.render(moduleBox(b), p));
+  });
+  const file = `${String(cards.length + 1).padStart(2, "0")}-foto.png`;
+  writeFileSync(`${OUT}${file}`, encodePng(rasterize(svg + "</svg>")));
+  cards.push({ file, title: "Foto tiles", sub: photos.length ? `${photos.length} photo${photos.length === 1 ? "" : "s"} · placeholder` : "placeholder (no photos in kindle/photos)" });
+}
 
 // The weather tile's variants side by side.
 {
@@ -130,7 +153,7 @@ writeFileSync(
 </style>
 <main>
   <h1>Kindle screens — Phase 17 design review</h1>
-  <p>Rendered ${deDateLong(date)} from live data (Open-Meteo, yorck.de, Tempelhof schedule) at the Paperwhite 3's 1448 × 1072, 16 gray levels.</p>
+  <p>Rendered ${deDateLong(date)} from live data (Open-Meteo, yorck.de, Tempelhof schedule; photos from kindle/photos) at the Paperwhite 3's 1448 × 1072, 16 gray levels.</p>
   <div class="bar"><button id="fit" aria-pressed="true">Fit</button><button id="actual" aria-pressed="false">Actual pixels</button></div>
   <div class="grid">
   ${cards.map((c) => `<figure><figcaption><b>${c.title}</b><span>${c.sub}</span></figcaption><div class="frame"><img src="${c.file}" alt="${c.title} screen at ${c.sub}"></div></figure>`).join("\n  ")}

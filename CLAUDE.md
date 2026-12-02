@@ -18,7 +18,7 @@ Screens are **bespoke layouts built from shared modules**, not a generic layout 
 ```bash
 npm run dev              # Worker + admin SPA in workerd (secrets from .dev.vars)
 npm run renderer:dev     # local stand-in for the Vercel function on :3999 (.dev.vars points RENDERER_URL here)
-npm run kindle:gallery   # all screens from live data → kindle/dist/gallery/index.html (design review)
+npm run kindle:gallery   # all screens from live data → kindle/dist/gallery/index.html (design review; the Foto tile uses kindle/photos/*.png, gitignored copies of the hub's photos)
 npm run kindle:build     # per device: Tempelhof pieces, fallbacks, layout.env, paste check → kindle/dist/<device> (~25 s)
 KINDLE_DEVICE=kindle_01 KINDLE_HOST=<ip> npm run kindle:install   # or KINDLE_VOLUME=/Volumes/Kindle (USB drive); add KINDLE_HUB_URL/KINDLE_HUB_TOKEN(/KINDLE_HUB_MAC over USB) to (re)write hub.env
 npm run lint             # tsc for src/ and kindle/lib/*.ts
@@ -27,6 +27,7 @@ npm run deploy           # vite build + wrangler deploy (the Worker; NOT deploye
 vercel deploy --prod     # the renderer (also deployed by the GitHub integration on push)
 npm run types            # regenerate worker-configuration.d.ts after changing wrangler.jsonc or .dev.vars
 npm run glyphs           # regenerate kindle/lib/glyphs.ts (0.4 s)
+npm run icons            # regenerate the admin page's favicon and app icons in public/ from the nav logo (tools/gen-icons.mjs)
 
 # test the device loop's day/check-in logic locally (it falls back to BSD date on macOS)
 DASHBOARD_DIR=$PWD/kindle/dist/dashboard dash kindle/device/dashboard.sh plan <epoch>

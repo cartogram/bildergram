@@ -255,41 +255,94 @@ body {
 
 /*
  * Exit dashboard, the last row of the panel's Status column (main.ts
- * exitHtml): headed like Device and Status, a short explainer, and the
- * button at the right.
+ * exitHtml): a card of its own, the title (with a ? that explains it) and
+ * the button on one line.
  */
-.peek .specs .facts .exit-row dt {
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  margin-top: 6px;
-}
-
-/* (As specific as the fact-row rule it sits inside, which would otherwise make it one column.) */
-.peek .specs .facts .device-exit {
+.peek .specs .facts .exit-row {
   display: flex;
   align-items: center;
-  gap: 8px 12px;
-  padding: 2px 0;
-  border: 0;
+  justify-content: space-between;
+  gap: 12px;
+  align-self: start;
+  margin-top: 10px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border); /* the frame's line */
+  border-radius: var(--radius-sm); /* the buttons' corners */
+  background: rgba(168, 176, 150, 0.08); /* --muted, faint */
 }
 
-.device-exit p {
-  flex: 1 1 auto;
+.exit-row dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exit-row dd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--muted);
 }
 
-.device-exit button {
-  flex: none;
-  margin-left: auto;
+.exit-row button {
   padding: 7px 10px;
   font-size: 11px;
 }
 
-.device-exit #exit-msg:empty {
+.exit-row #exit-msg:empty {
   display: none;
+}
+
+/* A ? that shows its tooltip on hover or focus. */
+.help {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  font: 500 10px/1 var(--mono);
+  color: var(--muted);
+  letter-spacing: 0;
+  cursor: help;
+}
+
+.help:hover,
+.help:focus-visible {
+  color: var(--text);
+  border-color: var(--muted);
+  outline: none;
+}
+
+.help .tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 4px;
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #18291c;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font: 400 12px/1.45 var(--sans);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.12s, translate 0.12s, visibility 0.12s;
+  z-index: 5;
+}
+
+.help:hover .tip,
+.help:focus-visible .tip {
+  opacity: 1;
+  visibility: visible;
+  translate: -50% 0;
 }
 
 /* A screen's cards, numbered in the order they read from the right (the panel, and under the screen select). */
@@ -334,15 +387,30 @@ body {
   box-shadow: inset 0 0 0 1px var(--nav-muted);
 }
 
-.nav-button:hover {
-  background: var(--nav-hover);
-  box-shadow: inset 0 0 0 1px var(--nav-text);
-  filter: none;
+/* The outline is an inset shadow, so it's kept under the extrusion. */
+.nav-button:hover:not(:disabled) {
+  transform: translate(-3px, -3px);
+  box-shadow: inset 0 0 0 1px var(--nav-text), 1px 1px 0 var(--extrude), 2px 2px 0 var(--extrude), 3px 3px 0 var(--extrude);
+}
+
+.nav-button:active:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: inset 0 0 0 1px var(--nav-text), 1px 1px 0 var(--extrude);
 }
 
 .nav-button[aria-current="page"] {
   background: var(--nav-hover);
   box-shadow: inset 0 0 0 1px var(--nav-text);
+}
+
+/* Photos over Add photos (a link over its button), under a thin divider like the page's other lines. */
+.nav-photos {
+  display: grid;
+  gap: 8px;
+  /* The divider runs from the window's edge to the page frame (out through the nav's 16 px padding and the gap), closer to Devices. */
+  margin: -14px calc(-16px - var(--frame-gap)) 0 -16px;
+  padding: 12px calc(16px + var(--frame-gap)) 0 16px;
+  border-top: 1px solid var(--border);
 }
 
 /* Forget token over Design, at the bottom of the nav. */
@@ -386,6 +454,15 @@ body {
   .nav-button {
     width: auto;
     padding: 9px 12px;
+  }
+
+  .nav-photos {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border-top: 0; /* the nav is one row here */
   }
 
   .nav-foot {
@@ -563,8 +640,7 @@ h2 {
 /*
  * The one Save (a Kindle's settings and the exercise goals): at the foot of
  * the page frame, staying in view at the bottom of the window while the
- * page scrolls. Its top line is a shadow, so it lands on the last band's
- * rule instead of doubling it.
+ * page scrolls, with the Kindle UI card's faint tint and the frame's line on top.
  */
 .savebar {
   position: sticky;
@@ -575,8 +651,10 @@ h2 {
   align-items: center;
   gap: 16px;
   padding: 14px var(--frame-pad);
-  background: var(--bg);
-  box-shadow: 0 -1px 0 var(--border);
+  /* The Kindle UI card's faint tint, over the page color so the bands don't show through while it sticks. */
+  background: linear-gradient(rgba(168, 176, 150, 0.08), rgba(168, 176, 150, 0.08)), var(--bg);
+  /* The frame's line on top; its sides and bottom are the frame's own. */
+  border-top: 1px solid var(--border);
   border-radius: 0 0 13px 13px;
 }
 
@@ -721,8 +799,38 @@ button {
   justify-self: start;
 }
 
-button:hover {
-  filter: brightness(1.12);
+/*
+ * Hover: primary and secondary buttons (their colors unchanged) rise up and left out of a solid,
+ * stepped shadow (an extrusion, 1 px per step), and press back down.
+ * The primary extrudes in sage, the secondaries in the faint line color.
+ */
+button,
+.nav-button {
+  --extrude: var(--nav-muted);
+  transition: transform 0.14s ease-out, box-shadow 0.14s ease-out;
+}
+
+button.ghost,
+.nav-button {
+  --extrude: var(--faint);
+}
+
+button:hover:not(:disabled) {
+  transform: translate(-3px, -3px);
+  box-shadow: 1px 1px 0 var(--extrude), 2px 2px 0 var(--extrude), 3px 3px 0 var(--extrude);
+}
+
+button:active:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 1px 1px 0 var(--extrude);
+  transition-duration: 0.05s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .nav-button {
+    transition: none;
+  }
 }
 
 button.ghost {
@@ -730,11 +838,6 @@ button.ghost {
   color: var(--text);
   border-color: var(--border);
   padding: 8px 12px;
-}
-
-button.ghost:hover {
-  background: var(--tint);
-  filter: none;
 }
 
 button:disabled {
@@ -1176,6 +1279,11 @@ input[type="number"] {
   border-top: 1px solid var(--border);
 }
 
+/* "All photos" is a nav link (Matt, Fiona), without the nav's indent. */
+.modal-foot .nav-link {
+  padding: 0;
+}
+
 .modal-foot #photo-upload {
   margin-left: auto;
 }
@@ -1201,25 +1309,47 @@ input[type="number"] {
   image-rendering: pixelated;
 }
 
-.photos {
-  list-style: none;
-  padding: 0;
+/* The library: the whole page, square cards four across (two in a narrow frame); the first adds a photo. */
+.library {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: 16px;
+  gap: 14px;
+  padding: 28px 0;
 }
 
-.photos li {
+.photos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@container (max-width: 640px) {
+  .photos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.photos > li {
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden; /* keeps the card square: its content can't stretch it */
+}
+
+.photo-card {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  align-items: baseline;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(168, 176, 150, 0.08); /* --muted, faint, like the Kindle UI card */
 }
 
 .photo-thumb {
-  width: 100%;
-  aspect-ratio: 468 / 344;
-  border-radius: var(--radius);
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: 5px;
   overflow: hidden;
   background: var(--border);
 }
@@ -1228,4 +1358,70 @@ input[type="number"] {
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: cover;
+}
+
+.photo-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.photo-text {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.35;
+}
+
+.photo-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
+.photo-date {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 10px/1.5 var(--mono);
+  color: var(--faint);
+}
+
+.photo-foot button {
+  flex: none;
+  padding: 5px 8px;
+  font-size: 10px;
+}
+
+.photo-add {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.photo-add:hover:not(:disabled),
+.photo-add:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.photo-add:hover,
+.photo-add:focus-visible {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.photo-add .meta {
+  color: inherit;
 }
