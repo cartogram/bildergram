@@ -10,7 +10,7 @@ import * as Sentry from "@sentry/cloudflare";
 import { sentryOptions } from "./monitoring";
 import type { AppEnv } from "./types";
 import { handleDesignAdmin } from "./routes/design";
-import { handleFitnessAdmin, handleFitnessPhone } from "./routes/fitness";
+import { handleFitnessAdmin, handleFitnessPhone, watchFitness } from "./routes/fitness";
 import { handleKindleAdmin, handleKindleDevice, watchKindles } from "./routes/kindle";
 import { handlePhotoForRenderer, handlePhotosAdmin } from "./routes/photos";
 
@@ -47,8 +47,9 @@ export default Sentry.withSentry((env: Env) => sentryOptions(env as AppEnv), {
     return env.ASSETS.fetch(request);
   },
 
-  /** Every 15 minutes (wrangler.jsonc): report Kindles that have gone quiet (src/monitoring.ts). */
+  /** Every 15 minutes (wrangler.jsonc): report Kindles and iPhones that have gone quiet (src/monitoring.ts). */
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await watchKindles(env as AppEnv);
+    await watchFitness(env as AppEnv);
   },
 } satisfies ExportedHandler<Env>);

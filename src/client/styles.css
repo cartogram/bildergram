@@ -988,6 +988,12 @@ input[type="number"] {
   color: var(--accent);
 }
 
+/* A warning badge (Body Moving: no real minutes for 36 h). */
+.badge.warn {
+  background: rgba(242, 146, 138, 0.14); /* --error, faint */
+  color: var(--error);
+}
+
 /*
  * The loading spinner (main.ts loadingHtml): the dashboard's 3 × 3 tiles,
  * brightening in a wave from the top left corner, over its label.

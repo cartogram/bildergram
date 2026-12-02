@@ -182,16 +182,24 @@ with real minutes.
 5. **Show Notification** with *Contents of URL* (the hub answers e.g.
    "Gespeichert: 7 Tage · diese Woche 95 min"; remove it once it works).
 
-Run it once by hand to grant Health access. Then add two automations
-(Automation → +), each set to **Run Immediately**:
+Run it once by hand to grant Health access, and check that step 1's *Type* is
+*Exercise Minutes* (a post of steps shows up as rejected lines over 1440).
 
-- **App** → *Fitness* → *Is Closed*: runs after you look at a workout, while the
-  phone is unlocked (the reliable one);
-- **Apple Watch Workout** → *Ends*: catches workouts right away when the phone
-  happens to be unlocked.
+Nothing runs on its own until an automation fires **while the phone is
+unlocked**. Add these (Automation → +), each set to **Run Immediately** with
+*Notify When Run* off:
 
-The admin page shows each phone's last post and what the hub made of it, which
-helps while setting this up. The hub also accepts German dates
+- **Alarm** → *Is Stopped*: you've just unlocked the phone, so this posts once a
+  day without fail (yesterday's full total);
+- **App** → *Is Opened*, choosing an app you open several times a day (Mail,
+  Safari, Messages…): keeps today's rings current. Each run is one small POST,
+  and the hub keeps each day's highest value, so running often is harmless;
+- optionally **Time of Day** in the evening as a fallback (a locked phone just
+  sends nothing useful).
+
+The admin page shows each phone's last post and what the hub made of it
+(including rejected lines), and flags a phone with no real minutes for over
+36 hours; the hub also reports that to Sentry. The hub also accepts German dates
 (`24.11.2026, 00:00 35 min`) and JSON (`{"days":{"2026-11-24":35}}`).
 
 ## Development

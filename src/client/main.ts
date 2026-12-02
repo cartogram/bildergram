@@ -51,7 +51,12 @@ interface FitnessPerson {
   receivedAt: string | null;
   lastPayload: string;
   lastResult: string;
+  /** The last post's dropped entries, with why (e.g. "2026-12-01 6731 (over 1440 min — steps?)"). */
+  rejected?: string[];
 }
+
+/** No real minutes for this long means the Shortcut has stopped (or only runs while the phone is locked). */
+const FITNESS_STALE_HOURS = 36;
 
 interface FilmInfo {
   slug: string;
@@ -730,6 +735,13 @@ function fitnessHtml(people: FitnessPerson[]): string {
   return people
     .map((p) => {
       const synced = p.syncedAt ? `${escapeHtml(ago(p.syncedAt))} <span class="muted">${escapeHtml(berlinTime(p.syncedAt))}</span>` : "never";
+      const stale = !p.syncedAt || Date.now() - Date.parse(p.syncedAt) > FITNESS_STALE_HOURS * 3_600_000;
+      const staleNote = stale
+        ? ` <span class="badge warn">stale</span><br><span class="error">No minutes for over ${FITNESS_STALE_HOURS} h. Is the Shortcut running, with the phone unlocked?</span>`
+        : "";
+      const rejected = p.rejected?.length
+        ? `<div><dt>Rejected</dt><dd>${p.rejected.map((r) => `<span class="error">${escapeHtml(r)}</span>`).join("<br>")}</dd></div>`
+        : "";
       const last = p.receivedAt
         ? `<div><dt>Last post</dt><dd><details><summary>${escapeHtml(ago(p.receivedAt))}: ${escapeHtml(p.lastResult)}</summary><pre class="log">${escapeHtml(p.lastPayload || "(empty body)")}</pre></details></dd></div>`
         : "";
@@ -745,8 +757,9 @@ function fitnessHtml(people: FitnessPerson[]): string {
             .join("")}
         </div>
         <dl class="facts">
-          <div><dt>Last sync</dt><dd>${synced}${p.tokenSet ? "" : ` <span class="error">no token set on the Worker</span>`}</dd></div>
+          <div><dt>Last sync</dt><dd>${synced}${staleNote}${p.tokenSet ? "" : ` <span class="error">no token set on the Worker</span>`}</dd></div>
           ${last}
+          ${rejected}
         </dl>
       </div>`;
     })

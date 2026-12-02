@@ -6,7 +6,8 @@
 //   POST /api/fitness        body: "YYYY-MM-DD minutes" per line — one per day, or
 //                            one per workout (lines for the same day add up)
 //                            (a Shortcuts automation; JSON also accepted)
-//                            → a short German confirmation
+//                            → a short German confirmation, listing any entries
+//                            dropped (minutes over 1440 — steps? — bad dates, …)
 //
 // Admin endpoints (Authorization: Bearer ADMIN_TOKEN):
 //   GET  /api/admin/fitness  { people: [{ id, name, goals, totals, tokenSet, syncedAt, days, … }] }
@@ -18,6 +19,7 @@
 // ============================================================
 
 import { adminAuthorized, berlinDate, readJson, writeJson } from "../state";
+import { reportFitnessBack, reportFitnessStale } from "../monitoring";
 import type { AppEnv } from "../types";
 
 export interface Person {
@@ -42,6 +44,8 @@ interface FitnessRecord {
   receivedAt: string | null;
   lastPayload: string;
   lastResult: string;
+  /** The last post's dropped entries, with why (English; absent before they were kept). */
+  rejected?: string[];
 }
 
 interface Goals {
@@ -60,6 +64,8 @@ const GOAL_LIMITS: Record<keyof Goals, [number, number]> = { day: [5, 600], week
 /** Over a year, so the year bar can count from January 1. */
 const KEEP_DAYS = 400;
 const DAY_MS = 86_400_000;
+/** How many dropped entries the phone's reply and `lastResult` list. */
+const MAX_LISTED = 3;
 const recordKey = (id: string) => `fitness/${id}.json`;
 const SETTINGS_KEY = "fitness/settings.json";
 const EMPTY: FitnessRecord = { days: {}, syncedAt: null, receivedAt: null, lastPayload: "", lastResult: "" };
@@ -72,40 +78,77 @@ function weekOf(date: string): string[] {
   return Array.from({ length: 7 }, (_, i) => shiftDate(date, i - weekday));
 }
 
-function minutesValue(v: unknown): number | null {
-  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(",", ".")) : NaN;
-  return Number.isFinite(n) && n >= 0 && n <= 1440 ? Math.round(n) : null;
+/** Why an entry in a post was dropped: English for the admin page and the record, German for the phone. */
+const REASONS = {
+  range: ["over 1440 min — steps?", "über 1440"],
+  number: ["not a number of minutes", "keine Minutenzahl"],
+  date: ["not a date", "kein gültiges Datum"],
+  noDate: ["no date", "kein Datum"],
+  noMinutes: ["no minutes", "keine Minuten"],
+  old: ["older than the kept days", "zu alt"],
+  future: ["after tomorrow", "in der Zukunft"],
+} as const;
+
+export interface Rejected {
+  /** The line or entry as posted (shortened). */
+  entry: string;
+  why: keyof typeof REASONS;
+}
+
+export const rejectedText = (r: Rejected, lang: "en" | "de" = "en") => `${r.entry} (${REASONS[r.why][lang === "en" ? 0 : 1]})`;
+
+/** A real calendar date as YYYY-MM-DD, or null (2026-02-30 is not one). */
+function validDate(date: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const t = Date.parse(`${date}T12:00:00Z`);
+  return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== date ? null : date;
 }
 
 /**
- * Days and minutes from a post. Text: one day per line (or `;`), a date
- * as 2026-11-24 or 24.11.2026 (a time after it is ignored) and the
- * minutes, e.g. "2026-11-24 35" or "24.11.2026, 00:00 35 min". JSON:
- * { "days": { "2026-11-24": 35 } }, a bare map, or [{ date, minutes }].
+ * Days and minutes from a post, and every entry that was dropped and why.
+ * Text: one day per line (or `;`), a date as 2026-11-24 or 24.11.2026 (a
+ * time after it is ignored) and the minutes, e.g. "2026-11-24 35" or
+ * "24.11.2026, 00:00 35 min". JSON: { "days": { "2026-11-24": 35 } }, a
+ * bare map, or [{ date, minutes }]. Minutes must be 0–1440 (a bigger
+ * number is most likely steps); with `window`, dates outside it are dropped.
  */
-export function parseMinutes(body: string): Record<string, number> {
-  const out: Record<string, number> = {};
-  const put = (date: string, v: unknown) => {
-    const n = minutesValue(v);
+export function readMinutes(body: string, window?: { oldest: string; newest: string }): { days: Record<string, number>; rejected: Rejected[] } {
+  const days: Record<string, number> = {};
+  const rejected: Rejected[] = [];
+  const put = (entry: string, rawDate: string, v: unknown) => {
+    const reject = (why: Rejected["why"]) => void rejected.push({ entry: entry.trim().replace(/\s+/g, " ").slice(0, 40), why });
+    const date = validDate(rawDate);
+    if (!date) return reject("date");
+    const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(",", ".")) : NaN;
+    if (!Number.isFinite(n) || n < 0) return reject("number");
+    if (n > 1440) return reject("range");
+    if (window && date < window.oldest) return reject("old");
+    if (window && date > window.newest) return reject("future");
     // Several lines for one day add up (one per workout, Phase 17); a day's single line is as before.
-    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date)) && n !== null) out[date] = Math.min(1440, (out[date] ?? 0) + n);
+    days[date] = Math.min(1440, (days[date] ?? 0) + Math.round(n));
   };
   const trimmed = body.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     try {
       const j = JSON.parse(trimmed) as unknown;
       if (Array.isArray(j)) {
-        for (const e of j) if (e && typeof e === "object") put(String((e as Record<string, unknown>).date ?? ""), (e as Record<string, unknown>).minutes ?? (e as Record<string, unknown>).value);
+        for (const e of j) {
+          if (!e || typeof e !== "object") continue;
+          const o = e as Record<string, unknown>;
+          const v = o.minutes ?? o.value;
+          put(`${String(o.date ?? "")} ${String(v ?? "")}`, String(o.date ?? ""), v);
+        }
       } else if (j && typeof j === "object") {
         const map = ((j as Record<string, unknown>).days ?? j) as Record<string, unknown>;
-        for (const [d, v] of Object.entries(map)) put(d, v);
+        for (const [d, v] of Object.entries(map)) put(`${d} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`, d, v);
       }
-      return out;
+      return { days, rejected };
     } catch {
       // Not JSON after all: read it as text.
     }
   }
   for (const line of trimmed.split(/[\n;]+/)) {
+    if (!line.trim()) continue;
     let date: string | null = null;
     let rest = line;
     const iso = line.match(/(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{1,2}:\d{2}(?::\d{2})?\S*)?/);
@@ -118,9 +161,12 @@ export function parseMinutes(body: string): Record<string, number> {
       rest = line.replace(de[0], " ");
     }
     const num = rest.replace(/\d{1,2}:\d{2}(?::\d{2})?/g, " ").match(/\d+(?:[.,]\d+)?/);
-    if (date && num) put(date, num[0]);
+    const entry = line.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!date) rejected.push({ entry, why: "noDate" });
+    else if (!num) rejected.push({ entry, why: "noMinutes" });
+    else put(line, date, num[0]);
   }
-  return out;
+  return { days, rejected };
 }
 
 async function readSettings(env: AppEnv): Promise<FitnessSettings> {
@@ -194,24 +240,79 @@ export async function handleFitnessPhone(request: Request, env: AppEnv): Promise
   const today = berlinDate();
   const oldest = shiftDate(today, -KEEP_DAYS);
   const tomorrow = shiftDate(today, 1);
-  const parsed = Object.entries(parseMinutes(body)).filter(([d]) => d >= oldest && d <= tomorrow);
+  const read = readMinutes(body, { oldest, newest: tomorrow });
+  const parsed = Object.entries(read.days);
+  const rejected = read.rejected;
 
   const record = (await readJson<FitnessRecord>(env, recordKey(person.id))) ?? { ...EMPTY };
   const now = new Date().toISOString();
   for (const [d, v] of parsed) record.days[d] = Math.max(record.days[d] ?? 0, v);
   record.days = Object.fromEntries(Object.entries(record.days).filter(([d]) => d >= oldest).sort(([a], [b]) => a.localeCompare(b)));
-  if (parsed.some(([, v]) => v > 0)) record.syncedAt = now;
+  const lastSync = record.syncedAt;
+  if (parsed.some(([, v]) => v > 0)) {
+    record.syncedAt = now;
+    // Back after a silence the cron reported (watchFitness): say so once and forget it.
+    if (await readJson<StaleMark>(env, staleKey(person.id))) {
+      await env.DISPLAY_ASSETS.delete(staleKey(person.id));
+      reportFitnessBack(env, person.id, person.name, lastSync);
+    }
+  }
   record.receivedAt = now;
   record.lastPayload = body.slice(0, 600);
 
   const weekTotal = weekOf(today).reduce((sum, d) => sum + (record.days[d] ?? 0), 0);
-  record.lastResult = parsed.length ? `${parsed.length} days read` : "no days found in the body";
+  // A few dropped entries in the reply and the summary; the admin page gets up to 20.
+  const list = (lang: "en" | "de") =>
+    rejected.slice(0, MAX_LISTED).map((r) => rejectedText(r, lang)).join(", ") + (rejected.length > MAX_LISTED ? ", …" : "");
+  const summary = parsed.length ? `${parsed.length} ${parsed.length === 1 ? "day" : "days"} read` : "no days found in the body";
+  record.lastResult = rejected.length ? `${summary}, ${rejected.length} rejected: ${list("en")}` : summary;
+  record.rejected = rejected.slice(0, 20).map((r) => rejectedText(r));
   await writeJson(env, recordKey(person.id), record);
 
+  if (!parsed.length && rejected.length) {
+    return text(`Nichts gespeichert, ${rejected.length} verworfen: ${list("de")}. Erwartet: eine Zeile pro Tag mit Minuten (0–1440), z. B. "${today} 35".`, 400);
+  }
   if (!parsed.length) {
     return text(`Keine Tage gefunden. Erwartet: eine Zeile pro Tag, z. B. "${today} 35".`, 400);
   }
-  return text(`Gespeichert: ${parsed.length} ${parsed.length === 1 ? "Tag" : "Tage"} · diese Woche ${weekTotal} min`);
+  const saved = `Gespeichert: ${parsed.length} ${parsed.length === 1 ? "Tag" : "Tage"} · diese Woche ${weekTotal} min`;
+  return text(rejected.length ? `${saved} · ${rejected.length} verworfen: ${list("de")}` : saved);
+}
+
+/**
+ * People whose phone has posted at some point but hasn't sent real minutes
+ * (`syncedAt`) for more than `hours` — the Shortcut stopped running, or only
+ * runs while the phone is locked. For a cron to report (not wired up yet).
+ */
+export async function staleFitness(env: AppEnv, hours = 36): Promise<{ id: string; name: string; syncedAt: string | null }[]> {
+  const records = await Promise.all(PEOPLE.map((p) => readJson<FitnessRecord>(env, recordKey(p.id))));
+  const cutoff = Date.now() - hours * 3_600_000;
+  return PEOPLE.flatMap((p, i) => {
+    const r = records[i];
+    if (!r?.receivedAt) return [];
+    if (r.syncedAt && Date.parse(r.syncedAt) >= cutoff) return [];
+    return [{ id: p.id, name: p.name, syncedAt: r.syncedAt }];
+  });
+}
+
+/** Set while a phone's silence has been reported (watchFitness), cleared by its next post with real minutes. */
+const staleKey = (id: string) => `fitness/${id}-stale.json`;
+interface StaleMark {
+  syncedAt: string | null;
+  reportedAt: string;
+}
+
+/**
+ * The cron trigger (every 15 minutes, with watchKindles): a phone that
+ * has posted before but sent no real minutes for 36 hours is reported to
+ * Sentry, once per silence.
+ */
+export async function watchFitness(env: AppEnv): Promise<void> {
+  for (const p of await staleFitness(env)) {
+    if (await readJson<StaleMark>(env, staleKey(p.id))) continue;
+    await writeJson(env, staleKey(p.id), { syncedAt: p.syncedAt, reportedAt: new Date().toISOString() } satisfies StaleMark);
+    reportFitnessStale(env, p.id, p.name, p.syncedAt);
+  }
 }
 
 // ------------------------------------------------------------------
@@ -266,6 +367,7 @@ export async function handleFitnessAdmin(request: Request, env: AppEnv): Promise
           receivedAt: r.receivedAt,
           lastPayload: r.lastPayload,
           lastResult: r.lastResult,
+          rejected: r.rejected ?? [],
         };
       }),
     },

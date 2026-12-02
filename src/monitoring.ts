@@ -8,6 +8,8 @@
 // - New warning lines in the uploaded log tail ("Wi-Fi not connecting",
 //   "check-in failed", …) become Sentry events, tagged by Kindle and
 //   grouped by the line with its numbers taken out.
+// - An iPhone that has sent no real exercise minutes for 36 hours is
+//   reported once (fitness/<person>-stale.json), and again when it is back.
 // - The Worker's own errors are captured by withSentry (worker.ts).
 // Everything is off without the SENTRY_DSN secret.
 // ============================================================
@@ -47,6 +49,38 @@ export function reportSilent(env: AppEnv, device: string, name: string, lastChec
     scope.setTransactionName(`kindle-silent ${device}`);
     scope.setExtra("lastCheckin", lastCheckin);
     Sentry.captureMessage(`${device} (${name}) has not checked in for ${Math.round(minutes / 60)} h`);
+  });
+}
+
+/**
+ * `person`'s iPhone hasn't sent real exercise minutes since `syncedAt`:
+ * one warning per silence (fitness/<person>-stale.json remembers it).
+ */
+export function reportFitnessStale(env: AppEnv, person: string, name: string, syncedAt: string | null): void {
+  if (!env.SENTRY_DSN) return;
+  const hours = syncedAt ? Math.round((Date.now() - Date.parse(syncedAt)) / 36e5) : null;
+  Sentry.withScope((scope) => {
+    scope.setLevel("warning");
+    scope.setTag("person", person);
+    scope.setTag("source", "fitness-stale");
+    scope.setFingerprint(["fitness-stale", person]);
+    scope.setTransactionName(`fitness-stale ${person}`);
+    scope.setExtra("syncedAt", syncedAt);
+    Sentry.captureMessage(hours === null ? `${name}'s iPhone has never sent exercise minutes` : `${name}'s iPhone has not sent exercise minutes for ${hours} h`);
+  });
+}
+
+/** `person`'s iPhone is sending minutes again after a silence that started at `since`. */
+export function reportFitnessBack(env: AppEnv, person: string, name: string, since: string | null): void {
+  if (!env.SENTRY_DSN) return;
+  const hours = since ? Math.round((Date.now() - Date.parse(since)) / 36e5) : null;
+  Sentry.withScope((scope) => {
+    scope.setLevel("info");
+    scope.setTag("person", person);
+    scope.setTag("source", "fitness-stale");
+    scope.setFingerprint(["fitness-back", person]);
+    scope.setTransactionName(`fitness-stale ${person}`);
+    Sentry.captureMessage(`${name}'s iPhone is sending exercise minutes again${hours === null ? "" : ` (quiet for ~${hours} h)`}`);
   });
 }
 
