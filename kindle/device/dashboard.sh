@@ -28,6 +28,15 @@ RTC=${DASHBOARD_RTC:-/sys/class/rtc/rtc1/wakealarm}
 EIPS=${EIPS:-/usr/sbin/eips}
 FULL_EVERY=15    # full refresh every N Tempelhof minutes (clears ghosting)
 RETRY_SECS=900   # after a failed check-in, try again at most every 15 minutes
+# The photo frame (Phase 19): a new photo every FRAME_POWER_SECS while
+# plugged in (checking in every FRAME_POWER_CHECKIN_SECS, so the admin
+# page's exit still arrives), every FRAME_BATTERY_SECS on battery; a full
+# (flashing) refresh every FRAME_FLASH_EVERY photos against ghosting.
+FRAME_POWER_SECS=5
+FRAME_POWER_CHECKIN_SECS=300
+FRAME_BATTERY_SECS=900
+FRAME_FLASH_EVERY=12
+FRAME_MAX_NEW=20   # pieces downloaded per check-in at most (the rest next time)
 # Europe/Berlin as a POSIX rule: the Kindle's own zone setting is unreliable.
 BERLIN_TZ='CET-1CEST,M3.5.0,M10.5.0/3'
 
@@ -92,7 +101,15 @@ var() {
 # ------------------------------------------------------------------
 
 battery() { gasgauge-info -c 2>/dev/null | tr -dc '0-9'; }
-charging() { lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -dc '0-9'; }
+charging() { limit 5 lipc-get-prop com.lab126.powerd isCharging 2>/dev/null | tr -dc '0-9'; }
+# On USB power: charging, or full (a full battery may stop reporting
+# "charging" while still plugged in; unplugged at 100 % it's only until 99).
+plugged() {
+  [ "$(charging)" = 1 ] && return 0
+  _pb=$(battery)
+  [ "${_pb:-0}" -ge 100 ]
+}
+is_frame() { in_list "$SCREEN" "$FRAME_SCREENS"; }
 
 paste_png() {  # $1 file, $2 x, $3 y
   "$EIPS" -g "$1" -x "$2" -y "$3" >/dev/null 2>&1
@@ -162,6 +179,7 @@ checkin_due() {  # $1 now
   [ -n "$HUB_URL" ] || return 1
   have_base "$SCREEN" "$SLOT_DAY" || return 0
   in_list "$SCREEN" "$HOURLY_SCREENS" && [ $(($1 - LAST_OK)) -ge $((CHECKIN_MINUTES * 60)) ] && return 0
+  is_frame && [ $(($1 - LAST_OK)) -ge "$FRAME_POWER_CHECKIN_SECS" ] && plugged && return 0
   return 1
 }
 
@@ -188,6 +206,91 @@ gauge_step() {
   [ "$_g" -lt 0 ] && _g=0
   [ "$_g" -gt "$GAUGE_STEPS" ] && _g=$GAUGE_STEPS
   echo "$_g"
+}
+
+# ------------------------------------------------------------------
+# The photo frame (Phase 19)
+# ------------------------------------------------------------------
+
+# At check-in (Wi-Fi up): fetch the hub's photo list and download each
+# photo's two pieces (frame/<id>-full.png, frame/<id>-half.png, already
+# in this panel's format) that aren't here yet, at most FRAME_MAX_NEW;
+# delete those of photos removed on the hub. Sets FRAME_NOTE for the log.
+frame_sync() {
+  mkdir -p "$DIR/frame"
+  FRAME_NOTE=""
+  if ! hub_get "/api/kindle/frame.txt" /tmp/dashboard-frame.txt; then
+    FRAME_NOTE=", photo list failed"
+    return 1
+  fi
+  if grep -qvE '^[a-z0-9]{8,32}$' /tmp/dashboard-frame.txt; then
+    FRAME_NOTE=", unexpected photo list"
+    return 1
+  fi
+  _fnew=0
+  _ffail=0
+  for _id in $(cat /tmp/dashboard-frame.txt); do
+    for _p in full half; do
+      [ -f "$DIR/frame/$_id-$_p.png" ] && continue
+      [ "$_fnew" -ge "$FRAME_MAX_NEW" ] && continue
+      if hub_get "/api/kindle/frame/$_id-$_p.png" "$DIR/frame/$_id-$_p.png.part"; then
+        mv "$DIR/frame/$_id-$_p.png.part" "$DIR/frame/$_id-$_p.png"
+        _fnew=$((_fnew + 1))
+      else
+        rm -f "$DIR/frame/$_id-$_p.png.part"
+        _ffail=$((_ffail + 1))
+      fi
+    done
+  done
+  _fgone=0
+  for _f in "$DIR"/frame/*.png; do
+    [ -e "$_f" ] || continue
+    _b=$(basename "$_f" .png)
+    if ! grep -qx "${_b%-*}" /tmp/dashboard-frame.txt; then
+      rm -f "$_f"
+      _fgone=$((_fgone + 1))
+    fi
+  done
+  _ffailed=""
+  [ "$_ffail" -gt 0 ] && _ffailed=", failed $_ffail"
+  FRAME_NOTE=", photos $(wc -l < /tmp/dashboard-frame.txt | tr -d ' ') (new pieces $_fnew$_ffailed, removed $_fgone)"
+  return 0
+}
+
+# Show the next photo: one filling the screen, or (with two or more) two
+# side by side, at random. Without any pieces yet, the base ("Noch keine
+# Fotos") or the fallback. Sets WAKE_AT for the next one.
+frame_draw() {  # $1 now
+  _fids=$(ls "$DIR/frame" 2>/dev/null | sed -n 's/-half\.png$//p' | while read -r _i; do [ -f "$DIR/frame/$_i-full.png" ] && echo "$_i"; done)
+  _fn=$(echo $_fids | wc -w | tr -d ' ')
+  if plugged; then WAKE_AT=$(($1 + FRAME_POWER_SECS)); else WAKE_AT=$(($1 + FRAME_BATTERY_SECS)); fi
+  if [ "$_fn" -eq 0 ]; then
+    _base=$(base_image "$SCREEN" "$SLOT_DAY")
+    if [ "$shown" != "$SCREEN:$_base" ]; then
+      full_png "$_base"
+      shown="$SCREEN:$_base"
+      log "showing $SCREEN ($SLOT_DAY): no photos yet"
+      sleep 2
+    fi
+    return
+  fi
+  frame_n=$((${frame_n:-0} + 1))
+  # pair (0/1), then two different photos' positions in the list (1-based)
+  set -- $(awk -v s="$(($1 % 1000003 + frame_n * 7919))" -v n="$_fn" 'BEGIN { srand(s); a = int(rand() * n) + 1; b = a; if (n > 1) { b = int(rand() * (n - 1)) + 1; if (b >= a) b++ } print (n > 1 && rand() < 0.5), a, b }')
+  _fa=$(echo $_fids | awk -v k="$2" '{ print $k }')
+  _fb=$(echo $_fids | awk -v k="$3" '{ print $k }')
+  _flash=""
+  [ $((frame_n % FRAME_FLASH_EVERY)) = 1 ] && _flash=-f
+  if [ "$1" = 1 ]; then
+    "$EIPS" -g "$DIR/frame/$_fa-half.png" -x "$FRAME_L_X" -y "$FRAME_L_Y" >/dev/null 2>&1
+    "$EIPS" $_flash -g "$DIR/frame/$_fb-half.png" -x "$FRAME_R_X" -y "$FRAME_R_Y" >/dev/null 2>&1
+    shown="$SCREEN:$_fa+$_fb"
+  else
+    "$EIPS" $_flash -g "$DIR/frame/$_fa-full.png" >/dev/null 2>&1
+    shown="$SCREEN:$_fa"
+  fi
+  # Give the e-ink update time to finish before the CPU stops.
+  sleep 1
 }
 
 # ------------------------------------------------------------------
@@ -317,11 +420,13 @@ checkin() {  # $1 reason
     rm -f "$DIR/screens/$SCREEN.png.part"
     _failed=" $SCREEN"
   fi
+  FRAME_NOTE=""
+  is_frame && frame_sync
   wifi_restore
 
   have_base "$SCREEN" "$SLOT_DAY" && LAST_OK=$_now
   save_state
-  log "check-in ($1): screen $SCREEN, every ${CHECKIN_MINUTES} min, got:${_got:- none}${_failed:+, failed:$_failed}, clock drift ${_drift}s, battery ${_bat}%"
+  log "check-in ($1): screen $SCREEN, every ${CHECKIN_MINUTES} min, got:${_got:- none}${_failed:+, failed:$_failed}$FRAME_NOTE, clock drift ${_drift}s, battery ${_bat}%"
   [ "$EXIT" = 1 ] && return 2
   [ -z "$_failed" ] || return 1
   return 0
@@ -437,7 +542,7 @@ run() {
     fi
 
     take_screen
-    draw_screen "$now"
+    if is_frame; then frame_draw "$now"; else draw_screen "$now"; fi
 
     # Next wake: midnight (a new day's base), the next minute (Tempelhof),
     # or the next check-in (on the interval, or retrying a missing base).
@@ -463,6 +568,12 @@ run() {
     now=$(date +%s)
     secs=$((wake - now))
     [ "$secs" -lt 1 ] && secs=1
+    # The photo frame on power: stay awake between photos (no suspend; no
+    # step file either, which would write the user partition every 5 s).
+    if is_frame && [ "$secs" -le "$FRAME_POWER_SECS" ] && plugged; then
+      sleep "$secs"
+      continue
+    fi
     echo 0 > "$RTC"
     echo "+$secs" > "$RTC"
     step "suspend for ${secs}s (alarm $(cat "$RTC" 2>/dev/null))"
@@ -483,6 +594,11 @@ run() {
     # else woke us: USB (charging) → exit, otherwise the power button →
     # check in now and redraw.
     if [ -n "$(cat "$RTC" 2>/dev/null)" ]; then
+      # The photo frame keeps running when plugged in: a photo every 5 s.
+      if is_frame && [ "$(charging)" = 1 ]; then
+        log "plugged in: a photo every ${FRAME_POWER_SECS}s"
+        continue
+      fi
       if [ "$(charging)" = 1 ]; then
         log "woke early with USB connected: exiting"
         break
@@ -526,10 +642,13 @@ case "$1" in
       [ -n "$(var GG "$SCREEN" "${2%%_*}_X")" ] && _gauge=", gauge ${2%%_*}/$5 step $(gauge_step "$at" "$4" "$1")/$GAUGE_STEPS"
       echo "  tempelhof (${_dev#*:}): panel $2, countdown $3 min$_gauge, at TP $(var TP "$SCREEN" X),$(var TP "$SCREEN" Y)"
     fi
+    if is_frame; then
+      echo "  photo frame: $(ls "$DIR/frame" 2>/dev/null | grep -c -- '-half\.png$') photos here, plugged in: $(plugged && echo yes || echo no)"
+    fi
     if [ "$mode" = once ]; then
       shown=""
       since_full=$FULL_EVERY
-      draw_screen "$at"
+      if is_frame; then frame_draw "$at"; echo "  drew $shown"; else draw_screen "$at"; fi
     fi
     ;;
   *)

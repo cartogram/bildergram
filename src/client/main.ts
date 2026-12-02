@@ -1011,8 +1011,10 @@ interface Photo {
 }
 
 /** The Foto tile's pixels on the Paperwhite 3 (a small tile, 1 × 1 on the 3 × 3 grid). */
-const PHOTO_W = 468;
-const PHOTO_H = 344;
+const PHOTO_W_TILE = 468;
+const PHOTO_H_TILE = 344;
+/** The photo frame's crops (Phase 19): the whole screen and half of it, uploaded as grayscale JPEGs. */
+const FRAME_CROPS = { full: [1448, 1072], half: [724, 1072] } as const;
 
 let photoUrls: string[] = [];
 let photoSource: HTMLImageElement | null = null;
@@ -1023,33 +1025,42 @@ let photoSource: HTMLImageElement | null = null;
  * then Floyd–Steinberg dithered to the panel's 16 grays (multiples of 17),
  * so soft backgrounds don't band.
  */
-function preparePhoto(img: HTMLImageElement, canvas: HTMLCanvasElement, fx: number, fy: number): void {
-  canvas.width = PHOTO_W;
-  canvas.height = PHOTO_H;
+function preparePhoto(img: HTMLImageElement, canvas: HTMLCanvasElement, fx: number, fy: number, W = PHOTO_W_TILE, H = PHOTO_H_TILE, dither = true): void {
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  const scale = Math.max(PHOTO_W / img.naturalWidth, PHOTO_H / img.naturalHeight);
-  const sw = PHOTO_W / scale, sh = PHOTO_H / scale;
+  const scale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+  const sw = W / scale, sh = H / scale;
   const sx = (img.naturalWidth - sw) * fx, sy = (img.naturalHeight - sh) * fy;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, PHOTO_W, PHOTO_H);
-  const im = ctx.getImageData(0, 0, PHOTO_W, PHOTO_H);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
+  const im = ctx.getImageData(0, 0, W, H);
   const d = im.data;
-  const px = new Float32Array(PHOTO_W * PHOTO_H);
+  const px = new Float32Array(W * H);
   for (let i = 0; i < px.length; i++) {
     const y = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
     px[i] = 1.12 * y - 12;
   }
-  for (let y = 0; y < PHOTO_H; y++) {
-    for (let x = 0; x < PHOTO_W; x++) {
-      const i = y * PHOTO_W + x;
+  // The photo frame's crops stay smooth gray: the renderer dithers them at each Kindle's resolution.
+  if (!dither) {
+    for (let i = 0; i < px.length; i++) {
+      d[4 * i] = d[4 * i + 1] = d[4 * i + 2] = Math.max(0, Math.min(255, px[i]));
+      d[4 * i + 3] = 255;
+    }
+    ctx.putImageData(im, 0, 0);
+    return;
+  }
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
       const q = Math.max(0, Math.min(255, Math.round(px[i] / 17) * 17));
       const e = px[i] - q;
       px[i] = q;
-      if (x + 1 < PHOTO_W) px[i + 1] += (e * 7) / 16;
-      if (y + 1 < PHOTO_H) {
-        if (x > 0) px[i + PHOTO_W - 1] += (e * 3) / 16;
-        px[i + PHOTO_W] += (e * 5) / 16;
-        if (x + 1 < PHOTO_W) px[i + PHOTO_W + 1] += e / 16;
+      if (x + 1 < W) px[i + 1] += (e * 7) / 16;
+      if (y + 1 < H) {
+        if (x > 0) px[i + W - 1] += (e * 3) / 16;
+        px[i + W] += (e * 5) / 16;
+        if (x + 1 < W) px[i + W + 1] += e / 16;
       }
     }
   }
@@ -1073,7 +1084,7 @@ function photoDialogHtml(): string {
         </header>
         <label class="inline">Photo <input type="file" id="photo-file" accept="image/*"></label>
         <div id="photo-edit" class="photo-edit" hidden>
-          <canvas id="photo-canvas" class="photo-preview" width="${PHOTO_W}" height="${PHOTO_H}"></canvas>
+          <canvas id="photo-canvas" class="photo-preview" width="${PHOTO_W_TILE}" height="${PHOTO_H_TILE}"></canvas>
           <label class="inline">Crop left–right <input type="range" id="photo-x" min="0" max="100" value="50"></label>
           <label class="inline">Crop top–bottom <input type="range" id="photo-y" min="0" max="100" value="30"></label>
         </div>
@@ -1151,6 +1162,17 @@ function bindPhotoDialog(): void {
       const name = (file.files?.[0]?.name ?? "").replace(/\.[^.]+$/, "");
       const res = await api(`/api/admin/photos?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "image/png" }, body: blob });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 120)}`);
+      // The photo frame's crops, with the same placement as the tile.
+      const { id } = (await res.json()) as { id: string };
+      const fx = Number(sx.value) / 100, fy = Number(sy.value) / 100;
+      for (const [part, [w, h]] of Object.entries(FRAME_CROPS)) {
+        const c = document.createElement("canvas");
+        preparePhoto(photoSource, c, fx, fy, w, h, false);
+        const jpeg = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.9));
+        if (!jpeg) throw new Error(`couldn't prepare the ${part} crop`);
+        const put = await api(`/api/admin/photos/${id}/${part}`, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: jpeg });
+        if (!put.ok) throw new Error(`${part} crop: HTTP ${put.status}: ${(await put.text()).slice(0, 120)}`);
+      }
       dialog.close();
       // Show it in the library.
       if (location.hash === "#fotos") void loadFotos();
@@ -1215,7 +1237,7 @@ async function loadFotos(): Promise<void> {
       if (!res.ok || !el) return;
       const url = URL.createObjectURL(await res.blob());
       photoUrls.push(url);
-      el.innerHTML = `<img src="${url}" alt="${escapeHtml(p.name || "Photo")}" width="${PHOTO_W}" height="${PHOTO_H}">`;
+      el.innerHTML = `<img src="${url}" alt="${escapeHtml(p.name || "Photo")}" width="${PHOTO_W_TILE}" height="${PHOTO_H_TILE}">`;
     }).catch(() => {});
   }
   for (const btn of box.querySelectorAll<HTMLButtonElement>("[data-delete]")) {
