@@ -38,6 +38,30 @@ log() {
   echo "$(date -u '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
 }
 
+# Run a command, killing it after $1 seconds (lipc and initctl can block
+# with no timeout of their own). The watchdog writes nothing to stdout, so
+# $(limit …) returns as soon as the command does.
+limit() {  # seconds, command…
+  _ls=$1
+  shift
+  "$@" &
+  _lp=$!
+  ( sleep "$_ls"; kill "$_lp" 2>/dev/null && log "timed out after ${_ls}s: $*" ) >/dev/null 2>&1 &
+  _lw=$!
+  wait "$_lp"
+  _lr=$?
+  kill "$_lw" 2>/dev/null
+  return $_lr
+}
+
+# The loop's current step, kept on the user partition so that after a hang
+# the next start can log where the previous run stopped (STEP is removed on
+# a clean exit).
+STEP=$DIR/step
+step() {
+  echo "$(date -u '+%Y-%m-%d %H:%M:%S') $*" > "$STEP"
+}
+
 # ------------------------------------------------------------------
 # Time (busybox date on the Kindle; BSD date for local testing)
 # ------------------------------------------------------------------
@@ -172,10 +196,10 @@ gauge_step() {
 
 # Wi-Fi on, then wait up to $1 seconds for it to connect.
 wifi_try() {
-  lipc-set-prop com.lab126.wifid enable 1 >/dev/null 2>&1
+  limit 10 lipc-set-prop com.lab126.wifid enable 1 >/dev/null 2>&1
   _n=0
   while [ $_n -lt "$1" ]; do
-    [ "$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" = CONNECTED ] && return 0
+    [ "$(limit 5 lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" = CONNECTED ] && return 0
     sleep 1
     _n=$((_n + 1))
   done
@@ -188,14 +212,15 @@ wifi_try() {
 # So when it doesn't connect, log its state, restart wifid and try once more.
 wifi_up() {
   wifi_try 45 && return 0
-  log "Wi-Fi not connecting (cmState=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null || echo ?)): restarting wifid"
-  initctl restart wifid >/dev/null 2>&1 || { initctl stop wifid >/dev/null 2>&1; initctl start wifid >/dev/null 2>&1; }
+  log "Wi-Fi not connecting (cmState=$(limit 5 lipc-get-prop com.lab126.wifid cmState 2>/dev/null || echo ?)): restarting wifid"
+  step "restarting wifid"
+  limit 30 initctl restart wifid >/dev/null 2>&1 || { limit 30 initctl stop wifid >/dev/null 2>&1; limit 30 initctl start wifid >/dev/null 2>&1; }
   sleep 5
   wifi_try 45
 }
 
 wifi_down() {
-  lipc-set-prop com.lab126.wifid enable 0 >/dev/null 2>&1
+  limit 10 lipc-set-prop com.lab126.wifid enable 0 >/dev/null 2>&1
 }
 
 # After a check-in: Wi-Fi off again, unless it was already on before
@@ -204,8 +229,30 @@ wifi_restore() {
   [ "$_wifi_before" = 1 ] || wifi_down
 }
 
+# The hub's host name, and the file keeping its address from the last
+# check-in that worked: when the home router's DNS fails (both Kindles
+# failed every check-in for a night with "Resolving timed out"), curl
+# retries once at that address (--resolve keeps the name for TLS).
+HUB_HOST=${HUB_URL#*://}
+HUB_HOST=${HUB_HOST%%/*}
+HUB_IP_FILE=$DIR/hub.ip
+
+hub_curl() {  # curl arguments (stdout is curl's)
+  curl "$@" 2>/tmp/dashboard-curl.err
+  _rc=$?
+  cat /tmp/dashboard-curl.err >> "$LOG"
+  [ "$_rc" = 0 ] && return 0
+  if grep -qi resolv /tmp/dashboard-curl.err && [ -s "$HUB_IP_FILE" ]; then
+    _ip=$(cat "$HUB_IP_FILE")
+    log "DNS failed: retrying at $_ip, the hub's last address"
+    curl --resolve "$HUB_HOST:443:$_ip" "$@" 2>>"$LOG"
+    _rc=$?
+  fi
+  return $_rc
+}
+
 hub_get() {  # $1 path, $2 output file
-  curl -fsS -m 60 -H "Access-Token: $HUB_TOKEN" -H "ID: $HUB_MAC" -o "$2" "$HUB_URL$1" 2>>"$LOG"
+  hub_curl -fsS -m 60 -H "Access-Token: $HUB_TOKEN" -H "ID: $HUB_MAC" -o "$2" "$HUB_URL$1"
 }
 
 # Returns 0 on success, 2 when the hub says to exit, 1 on failure.
@@ -215,7 +262,8 @@ checkin() {  # $1 reason
     return 1
   fi
   paste_png "$DIR/img/updating.png" "$UPD_X" "$UPD_Y"
-  _wifi_before=$(lipc-get-prop com.lab126.wifid enable 2>/dev/null)
+  _wifi_before=$(limit 5 lipc-get-prop com.lab126.wifid enable 2>/dev/null)
+  step "check-in ($1): Wi-Fi"
   if ! wifi_up; then
     log "check-in failed ($1): Wi-Fi did not connect"
     wifi_restore
@@ -225,11 +273,17 @@ checkin() {  # $1 reason
   _bat=$(battery)
   tail -n 40 "$LOG" > /tmp/dashboard-log.txt 2>/dev/null
   _q="battery=$_bat&charging=$(charging)&screen=$SCREEN&version=$VERSION&reason=$1"
-  if ! curl -fsS -m 40 -X POST -H "Access-Token: $HUB_TOKEN" -H "ID: $HUB_MAC" \
-      --data-binary @/tmp/dashboard-log.txt "$HUB_URL/api/kindle/checkin?$_q" > /tmp/dashboard-reply.env 2>>"$LOG"; then
+  step "check-in ($1): hub"
+  if ! _ip=$(hub_curl -fsS -m 40 -X POST -H "Access-Token: $HUB_TOKEN" -H "ID: $HUB_MAC" \
+      --data-binary @/tmp/dashboard-log.txt -o /tmp/dashboard-reply.env -w '%{remote_ip}' \
+      "$HUB_URL/api/kindle/checkin?$_q"); then
     log "check-in failed ($1): hub request failed"
     wifi_restore
     return 1
+  fi
+  # Remember where the hub answered, for when DNS fails (hub_curl).
+  if echo "$_ip" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' && [ "$_ip" != "$(cat "$HUB_IP_FILE" 2>/dev/null)" ]; then
+    echo "$_ip" > "$HUB_IP_FILE"
   fi
   # Only accept plain KEY="value" / KEY=number lines before sourcing.
   if grep -qvE '^[A-Z_]+=("[A-Za-z0-9 :._-]*"|[0-9]+)$' /tmp/dashboard-reply.env; then
@@ -346,6 +400,7 @@ run() {
     mv "$LOG" "$LOG.1"
   fi
   log "start: version=$VERSION test_minutes=$test_minutes battery=$(battery)% rtc=$RTC"
+  [ -f "$STEP" ] && log "previous run did not exit cleanly; its last step: $(cat "$STEP")"
 
   # Let the scriptlet launcher hand the screen back to the library first.
   sleep 4
@@ -355,7 +410,7 @@ run() {
   take_screen
   sleep 3
 
-  trap 'log "stopped by signal"; restore_ui; exit 0' TERM INT HUP
+  trap 'log "stopped by signal"; restore_ui; rm -f "$STEP"; exit 0' TERM INT HUP
 
   load_state
   started=$(date +%s)
@@ -410,8 +465,14 @@ run() {
     [ "$secs" -lt 1 ] && secs=1
     echo 0 > "$RTC"
     echo "+$secs" > "$RTC"
+    step "suspend for ${secs}s (alarm $(cat "$RTC" 2>/dev/null))"
     echo mem > /sys/power/state 2>/dev/null
     rc=$?
+    # A wake long after the alarm means it was missed (the power button
+    # woke us instead): log it, it's how an overnight hang would show.
+    late=$(($(date +%s) - now - secs))
+    [ "$late" -gt 300 ] && log "woke ${late}s after the alarm (${secs}s)"
+    step "awake"
     if [ "$rc" -ne 0 ]; then
       log "suspend failed (rc=$rc): staying awake for ${secs}s"
       sleep "$secs"
@@ -435,6 +496,7 @@ run() {
   done
 
   restore_ui
+  rm -f "$STEP"
   log "exit: battery=$(battery)%"
 }
 
