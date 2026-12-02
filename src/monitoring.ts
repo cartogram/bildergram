@@ -1,8 +1,10 @@
 // ============================================================
 // Monitoring (feat/sentry) — Sentry for the hub
-// - Each Kindle check-in is a heartbeat for that Kindle's cron monitor
-//   (kindle-matt, kindle-fiona …): when one goes quiet for longer than
-//   its interval plus a margin, Sentry raises it.
+// - Every 15 minutes (the Worker's cron trigger) the hub checks each
+//   Kindle's last check-in: one quiet for more than two check-in
+//   intervals is reported once (kindle/<device>/silent.json remembers
+//   it), and again as "checking in again" when it's back. (Sentry's free
+//   plan has one cron monitor, too few for heartbeats per Kindle.)
 // - New warning lines in the uploaded log tail ("Wi-Fi not connecting",
 //   "check-in failed", …) become Sentry events, tagged by Kindle and
 //   grouped by the line with its numbers taken out.
@@ -31,26 +33,35 @@ export const sentryOptions = (env: AppEnv) => ({
   },
 });
 
-/** The monitor slug for a device id ("kindle_01" → "kindle-01"). */
-const monitorSlug = (device: string) => device.replace(/_/g, "-");
-
 /**
- * A check-in from `device`: the heartbeat of its cron monitor. The monitor
- * expects one every `checkinMinutes`, and tolerates one late or missed
- * (the margin) before raising.
+ * `device` (`name`) has been quiet since `lastCheckin`: one warning per
+ * silence (the caller remembers it has sent one), grouped per Kindle.
  */
-export function kindleHeartbeat(env: AppEnv, device: string, checkinMinutes: number): void {
+export function reportSilent(env: AppEnv, device: string, name: string, lastCheckin: string, minutes: number): void {
   if (!env.SENTRY_DSN) return;
-  Sentry.captureCheckIn(
-    { monitorSlug: monitorSlug(device), status: "ok" },
-    {
-      schedule: { type: "interval", value: checkinMinutes, unit: "minute" },
-      checkinMargin: checkinMinutes,
-      maxRuntime: 5,
-      failureIssueThreshold: 1,
-      recoveryThreshold: 1,
-    },
-  );
+  Sentry.withScope((scope) => {
+    scope.setLevel("warning");
+    scope.setTag("device", device);
+    scope.setTag("source", "kindle-silent");
+    scope.setFingerprint(["kindle-silent", device]);
+    scope.setTransactionName(`kindle-silent ${device}`);
+    scope.setExtra("lastCheckin", lastCheckin);
+    Sentry.captureMessage(`${device} (${name}) has not checked in for ${Math.round(minutes / 60)} h`);
+  });
+}
+
+/** `device` is checking in again after a silence that started at `since`. */
+export function reportBack(env: AppEnv, device: string, name: string, since: string): void {
+  if (!env.SENTRY_DSN) return;
+  const hours = Math.round((Date.now() - Date.parse(since)) / 36e5);
+  Sentry.withScope((scope) => {
+    scope.setLevel("info");
+    scope.setTag("device", device);
+    scope.setTag("source", "kindle-silent");
+    scope.setFingerprint(["kindle-back", device]);
+    scope.setTransactionName(`kindle-silent ${device}`);
+    Sentry.captureMessage(`${device} (${name}) is checking in again (quiet for ~${hours} h)`);
+  });
 }
 
 /** New warning lines in `log` that `previousLog` didn't have, at most 10, each with its message (no timestamp). */
