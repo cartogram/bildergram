@@ -86,6 +86,15 @@ export const SCREENS = {
       T("mond", [0, 2, 2, 1], { tone: "light" }),
     ],
   },
+  // The photo frame (Phase 19): no tiles. The Kindle shows the uploaded
+  // photos itself, edge to edge — one, or two side by side, at random —
+  // from pieces it downloads at check-in (FRAME_PARTS, api/frame.mjs);
+  // the base is only its "no photos" state.
+  fotos: {
+    name: "Fotos",
+    frame: true,
+    boxes: [],
+  },
 };
 
 /** Modules the Kindle draws itself (prebuilt, updated every minute); the rest come from the server. */
@@ -94,7 +103,36 @@ export const DEVICE_MODULES = new Set(["tempelhof"]);
 const LABELS = { datum: "Datum", wetter: "Wetter", kino: "Im Kino", ausdruck: "Ausdruck des Tages", tempelhof: "Tempelhofer Feld", fitness: "Bewegung", praeposition: "Präposition des Tages", wort: "Wort des Tages", fondfolio: "Fondfolio", mond: "Mond", zeit: "Zeit", foto: "Foto" };
 
 /** Screens whose content goes stale within the hour (weather, fitness) — the Kindle checks in on the interval. */
-export const HOURLY_SCREENS = Object.keys(SCREENS).filter((id) => SCREENS[id].boxes.some((b) => MODULES[b.module].cadence === "hourly"));
+// The frame checks in hourly too, for new photos (and the admin page's exit).
+export const HOURLY_SCREENS = Object.keys(SCREENS).filter((id) => SCREENS[id].frame || SCREENS[id].boxes.some((b) => MODULES[b.module].cadence === "hourly"));
+/** Screens that are a photo frame (the Kindle draws them from photo pieces). */
+export const FRAME_SCREENS = Object.keys(SCREENS).filter((id) => SCREENS[id].frame);
+
+/**
+ * The frame's pieces on the 1448 × 1072 canvas: a photo filling the
+ * screen, and one filling a half (pasted at the left or the right).
+ */
+export const FRAME_PARTS = {
+  full: { w: W, h: H },
+  half: { w: W / 2, h: H },
+};
+
+/**
+ * The frame screen as one SVG: the admin preview shows `data.foto` (the
+ * day's photo) filling it; the base (shown only before any photo has
+ * been downloaded) and the fallback say so in the middle.
+ */
+function frameSvg(data, mode) {
+  let svg = svgOpen(W, H);
+  if (mode === "full" && data.foto?.href) {
+    svg += `<image href="${data.foto.href}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`;
+  } else {
+    const lines = mode === "fallback" ? ["Keine Verbindung", "Power-Taste drücken"] : ["Noch keine Fotos", "Im Adminbereich hochladen"];
+    svg += text(W / 2, H / 2 - 8, lines[0], { ...TILE_TYPE.heading, size: 48 }, { anchor: "middle" });
+    svg += text(W / 2, H / 2 + 48, lines[1], { ...TILE_TYPE.body, ink: TILE_INK.muted }, { anchor: "middle" });
+  }
+  return svg + "</svg>";
+}
 
 /** The box a module lays out in: its content box, origin at the top left. The build uses it too. */
 export const moduleBox = (b) => ({ w: b.w, h: b.h, size: b.size, variant: b.variant, tone: b.tone, person: b.person, born: b.born, bleed: b.bleed ?? 0 });
@@ -151,6 +189,7 @@ export const tileAt = (module, rect, opts) => T(module, rect, opts);
  *      "fallback" — no data: the date tile says "Keine Verbindung", the others show their name
  */
 export function screenSvg(id, data, mode = "full") {
+  if (SCREENS[id].frame) return frameSvg(data, mode);
   let svg = svgOpen(W, H);
   for (const b of SCREENS[id].boxes) {
     if (DEVICE_MODULES.has(b.module) && mode !== "full") continue;

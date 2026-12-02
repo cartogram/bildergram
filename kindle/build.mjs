@@ -33,7 +33,7 @@ import { W, encodePng, initRenderer, paste, rasterize, rotate, rotatedOrigin, sv
 import * as tempelhof from "./lib/modules/tempelhof.mjs";
 import { buildSchedule, hhmm, nextEvent } from "./lib/schedule.mjs";
 import * as datum from "./lib/modules/datum.mjs";
-import { HOURLY_SCREENS, SCREENS, boxSvg, deviceBoxes, moduleBox, screenSvg, tileAt, toScreen } from "./lib/screens.mjs";
+import { FRAME_SCREENS, HOURLY_SCREENS, SCREENS, boxSvg, deviceBoxes, moduleBox, screenSvg, tileAt, toScreen } from "./lib/screens.mjs";
 import { TILE_SIZES } from "./lib/design.mjs";
 import * as ausdruck from "./lib/modules/ausdruck.mjs";
 import * as praeposition from "./lib/modules/praeposition.mjs";
@@ -49,6 +49,7 @@ const YEARS = 3; // schedule length — reinstall before it runs out
 /** The date tile (the same cell on every screen), where "Aktualisiere …" covers the battery reading. */
 const DATE_TILE = Object.values(SCREENS)[0].boxes.find((b) => b.module === "datum");
 for (const [id, s] of Object.entries(SCREENS)) {
+  if (s.frame) continue; // the photo frame has no tiles; "Aktualisiere …" just covers a photo for the check-in
   const d = s.boxes.find((b) => b.module === "datum");
   if (!d || d.x !== DATE_TILE.x || d.y !== DATE_TILE.y || d.w !== DATE_TILE.w || d.h !== DATE_TILE.h) throw new Error(`screen ${id}: the date tile must sit where the first screen's does`);
 }
@@ -204,6 +205,7 @@ for (const deviceId of Object.keys(DEVICES)) {
     `DEVICE_ID=${deviceId}`,
     `SCREENS="${Object.keys(SCREENS).join(" ")}"`,
     `HOURLY_SCREENS="${HOURLY_SCREENS.join(" ")}"`,
+    `FRAME_SCREENS="${FRAME_SCREENS.join(" ")}"`,
     `DEFAULT_SCREEN="${dev.screen}"`,
     `GAUGE_STEPS=${tempelhof.GAUGE_STEPS}`,
   ];
@@ -310,6 +312,13 @@ for (const deviceId of Object.keys(DEVICES)) {
   writeFileSync(`${out}/dashboard/img/updating.png`, png(renderRegion(upd, U, dev.width)));
   const up = rotatedOrigin(U, dev.rotate, canvas);
   env.push(`UPD_X=${up.x}`, `UPD_Y=${up.y}`);
+  // The photo frame's halves (Phase 19): where the left and the right one are pasted (the full piece goes at 0, 0).
+  const halfW = dev.width / 2;
+  if (!Number.isInteger(halfW)) throw new Error(`${deviceId}: the frame's halves need an even width`);
+  for (const [k, x] of [["L", 0], ["R", halfW]]) {
+    const o = rotatedOrigin({ x, y: 0, w: halfW, h: dev.height }, dev.rotate, canvas);
+    env.push(`FRAME_${k}_X=${o.x}`, `FRAME_${k}_Y=${o.y}`);
+  }
   writeFileSync(`${out}/dashboard/layout.env`, env.join("\n") + "\n");
 
   // Device script + scriptlets

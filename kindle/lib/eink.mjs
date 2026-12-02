@@ -101,7 +101,7 @@ export function wrap(text, size, width, maxLines) {
  * Render SVG to 16-level gray. `width` scales the drawing to that many
  * pixels wide (e.g. a Paperwhite 2's 1024 for the 1448-wide design).
  */
-export function rasterize(svg, { width } = {}) {
+export function rasterize(svg, { width, dither = false } = {}) {
   const resvg = new Resvg(svg, {
     font: { fontBuffers: fonts, loadSystemFonts: false, defaultFontFamily: "Arimo" },
     ...(width ? { fitTo: { mode: "width", value: width } } : {}),
@@ -116,12 +116,39 @@ export function rasterize(svg, { width } = {}) {
   img.free();
   resvg.free();
   const gray = new Uint8Array(w * h);
+  if (dither) return { w, h, px: ditherGray(rgba, w, h) };
   for (let i = 0; i < gray.length; i++) {
     // Black-on-white art: any channel is the gray value. Quantize to
     // the panel's 16 levels so eips doesn't dither.
     gray[i] = Math.round(rgba[i * 4] / 17) * 17;
   }
   return { w, h, px: gray };
+}
+
+/**
+ * Photos (the frame screen, Phase 19): RGBA → the panel's 16 grays with
+ * Floyd–Steinberg error diffusion, so soft gradients don't band. Done at
+ * the device's own resolution, after scaling, so the dither isn't blurred.
+ */
+function ditherGray(rgba, w, h) {
+  const f = new Float32Array(w * h);
+  for (let i = 0; i < f.length; i++) f[i] = 0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2];
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const q = Math.max(0, Math.min(255, Math.round(f[i] / 17) * 17));
+      const e = f[i] - q;
+      out[i] = q;
+      if (x + 1 < w) f[i + 1] += (e * 7) / 16;
+      if (y + 1 < h) {
+        if (x > 0) f[i + w - 1] += (e * 3) / 16;
+        f[i + w] += (e * 5) / 16;
+        if (x + 1 < w) f[i + w + 1] += e / 16;
+      }
+    }
+  }
+  return out;
 }
 
 /** Rotate 90°: "ccw" maps landscape (x, y) → portrait (y, w-1-x). */

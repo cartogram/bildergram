@@ -72,7 +72,7 @@ export async function screenData(id, {
   if (modules.has("praeposition")) data.praeposition = praepositionFor(date);
   if (modules.has("wort")) data.wort = wortFor(date);
   // The day's photo (the hub picks it), fetched with the renderer token and embedded; without one, the placeholder.
-  if (modules.has("foto") && foto) {
+  if ((modules.has("foto") || SCREENS[id].frame) && foto) {
     jobs.push(fetch(foto, { headers: token ? { "x-renderer-token": token } : {} })
       .then(async (res) => {
         if (!res.ok) throw new Error(`photo: HTTP ${res.status}`);

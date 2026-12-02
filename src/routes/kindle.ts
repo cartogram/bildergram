@@ -27,7 +27,7 @@ import { reportBack, reportDeviceLog, reportSilent } from "../monitoring";
 import { adminAuthorized, readJson, writeJson } from "../state";
 import type { AppEnv } from "../types";
 import { fitnessParam } from "./fitness";
-import { photoFor } from "./photos";
+import { FRAME_PARTS, type FramePart, frameSource, listPhotos, photoFor } from "./photos";
 
 /** The screens kindle/lib/screens.mjs defines (ids, German names, what they show). */
 export const SCREENS = {
@@ -42,6 +42,12 @@ export const SCREENS = {
     name: "Fiona",
     cards: ["Fiona's exercise rings", "Fondfolio orders this month", "Weather", "Date, with day and week", "Phrase of the day", "Moon phases"],
     modules: ["fitness", "fondfolio", "wetter", "datum", "wort", "mond"],
+  },
+  // The photo frame (Phase 19): the Kindle shows the uploaded photos itself (frame.txt, frame pieces).
+  fotos: {
+    name: "Fotos",
+    cards: ["Photos, edge to edge: one, or two side by side, at random — a new one every 5 s while plugged in, every 15 min on battery"],
+    modules: ["foto"],
   },
 } as const;
 export type Screen = keyof typeof SCREENS;
@@ -82,7 +88,7 @@ async function fondfolioOrders(env: AppEnv): Promise<number | null> {
 }
 
 /** Screens with a Foto tile (kindle/lib/screens.mjs): they get the day's photo. */
-const FOTO_SCREENS = new Set<string>(["matt"]);
+const FOTO_SCREENS = new Set<string>(["matt", "fotos"]);
 
 /** Screens showing the fitness module (kindle/lib/screens.mjs). */
 const FITNESS_SCREENS = new Set<string>(["matt", "fiona"]);
@@ -306,6 +312,25 @@ export async function handleKindleDevice(request: Request, env: AppEnv): Promise
     return new Response(lines.join("\n") + "\n", {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
     });
+  }
+
+  // The photo frame (Phase 19): the photos to show (one id per line), and each one's pieces in this Kindle's format.
+  if (url.pathname === "/api/kindle/frame.txt" && request.method === "GET") {
+    const ids = (await listPhotos(env)).map((p) => p.id);
+    return new Response(ids.map((i) => `${i}\n`).join(""), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  }
+  const fp = url.pathname.match(/^\/api\/kindle\/frame\/([a-z0-9]+)-([a-z]+)\.png$/);
+  if (fp && request.method === "GET") {
+    if (!(FRAME_PARTS as readonly string[]).includes(fp[2])) return new Response("unknown part", { status: 404 });
+    if (!env.RENDERER_URL) return new Response("RENDERER_URL is not configured", { status: 503 });
+    const file = await frameSource(env, fp[1], fp[2] as FramePart);
+    if (!file) return new Response("unknown photo", { status: 404 });
+    const r = new URL("/api/frame", env.RENDERER_URL);
+    r.searchParams.set("src", `${url.origin}/api/photos/${file}`);
+    r.searchParams.set("part", fp[2]);
+    r.searchParams.set("device", id);
+    const res = await fetch(r, { headers: env.RENDERER_TOKEN ? { "x-renderer-token": env.RENDERER_TOKEN } : {} });
+    return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "image/png", "cache-control": "no-store" } });
   }
 
   const m = url.pathname.match(/^\/api\/kindle\/screen\/([a-z]+)\.png$/);
