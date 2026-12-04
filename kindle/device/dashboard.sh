@@ -25,6 +25,11 @@ DIR=${DASHBOARD_DIR:-/mnt/us/dashboard}
 LOG=$DIR/dashboard.log
 PIDFILE=/tmp/dashboard.pid
 RTC=${DASHBOARD_RTC:-/sys/class/rtc/rtc1/wakealarm}
+# A second alarm on the other RTC, BACKUP_SECS after the main one, in case
+# the main one doesn't wake the Kindle (issue #2: once it slept 24 h past it).
+RTC_BACKUP=/sys/class/rtc/rtc0/wakealarm
+[ -w "$RTC_BACKUP" ] && [ -z "$DASHBOARD_RTC" ] || RTC_BACKUP=""
+BACKUP_SECS=60
 EIPS=${EIPS:-/usr/sbin/eips}
 FULL_EVERY=15    # full refresh every N Tempelhof minutes (clears ghosting)
 RETRY_SECS=900   # after a failed check-in, try again at most every 15 minutes
@@ -130,6 +135,7 @@ take_screen() {
 
 restore_ui() {
   echo 0 > "$RTC" 2>/dev/null
+  [ -n "$RTC_BACKUP" ] && echo 0 > "$RTC_BACKUP" 2>/dev/null
   lipc-set-prop com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1
   if [ "$WIFI_WAS" != 0 ]; then
     lipc-set-prop com.lab126.wifid enable 1 >/dev/null 2>&1
@@ -297,28 +303,58 @@ frame_draw() {  # $1 now
 # Hub check-in (Wi-Fi on only for its duration)
 # ------------------------------------------------------------------
 
-# Wi-Fi on, then wait up to $1 seconds for it to connect.
+# A default route: cmState can say CONNECTED while the Kindle has no
+# network at all (Matt's Paperwhite 3 failed 36 check-ins in a row with
+# "No route to host", even at the hub's saved address; issue #3). Without
+# /proc/net/route (local testing) it counts as up.
+net_ok() {
+  [ -r /proc/net/route ] || return 0
+  awk '$2 == "00000000" { f = 1 } END { exit !f }' /proc/net/route
+}
+
+# Wi-Fi on, then wait up to $1 seconds for it to connect with a route.
 wifi_try() {
   limit 10 lipc-set-prop com.lab126.wifid enable 1 >/dev/null 2>&1
   _n=0
   while [ $_n -lt "$1" ]; do
-    [ "$(limit 5 lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" = CONNECTED ] && return 0
+    [ "$(limit 5 lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" = CONNECTED ] && net_ok && return 0
     sleep 1
     _n=$((_n + 1))
   done
   return 1
 }
 
-# Wi-Fi on and connected. After many suspend/resume cycles (the Feld wakes
-# the Kindle every minute) wifid can wedge: enabled but never connecting,
-# until it's restarted (Matt's Paperwhite 3 failed every check-in for a day).
-# So when it doesn't connect, log its state, restart wifid and try once more.
-wifi_up() {
-  wifi_try 45 && return 0
-  log "Wi-Fi not connecting (cmState=$(limit 5 lipc-get-prop com.lab126.wifid cmState 2>/dev/null || echo ?)): restarting wifid"
+wifi_state() {
+  _route=no
+  net_ok && _route=yes
+  echo "cmState=$(limit 5 lipc-get-prop com.lab126.wifid cmState 2>/dev/null || echo ?), route=$_route"
+}
+
+# Reset Wi-Fi: $1 wifid (restart the daemon) or radio (airplane mode on
+# and off, which also resets the driver, then restart the daemon).
+wifi_reset() {
+  if [ "$1" = radio ]; then
+    step "resetting the radio"
+    limit 10 lipc-set-prop com.lab126.cmd wirelessEnable 0 >/dev/null 2>&1
+    sleep 3
+    limit 10 lipc-set-prop com.lab126.cmd wirelessEnable 1 >/dev/null 2>&1
+  fi
   step "restarting wifid"
   limit 30 initctl restart wifid >/dev/null 2>&1 || { limit 30 initctl stop wifid >/dev/null 2>&1; limit 30 initctl start wifid >/dev/null 2>&1; }
   sleep 5
+}
+
+# Wi-Fi on and connected. After many suspend/resume cycles (the Feld wakes
+# the Kindle every minute) wifid can wedge: enabled but never connecting,
+# or "connected" with no route. So when it doesn't connect, restart wifid
+# and try again, then reset the radio and try once more.
+wifi_up() {
+  wifi_try 45 && return 0
+  log "Wi-Fi not connecting ($(wifi_state)): restarting wifid"
+  wifi_reset wifid
+  wifi_try 45 && return 0
+  log "Wi-Fi still not connecting ($(wifi_state)): resetting the radio"
+  wifi_reset radio
   wifi_try 45
 }
 
@@ -358,6 +394,14 @@ hub_get() {  # $1 path, $2 output file
   hub_curl -fsS -m 60 -H "Access-Token: $HUB_TOKEN" -H "ID: $HUB_MAC" -o "$2" "$HUB_URL$1"
 }
 
+# POST the check-in (query $1, the log tail as the body); prints the
+# address the hub answered from. Returns curl's exit code.
+hub_post() {
+  hub_curl -fsS -m 40 -X POST -H "Access-Token: $HUB_TOKEN" -H "ID: $HUB_MAC" \
+    --data-binary @/tmp/dashboard-log.txt -o /tmp/dashboard-reply.env -w '%{remote_ip}' \
+    "$HUB_URL/api/kindle/checkin?$1"
+}
+
 # Returns 0 on success, 2 when the hub says to exit, 1 on failure.
 checkin() {  # $1 reason
   if [ -z "$HUB_URL" ] || [ -z "$HUB_TOKEN" ]; then
@@ -377,9 +421,21 @@ checkin() {  # $1 reason
   tail -n 40 "$LOG" > /tmp/dashboard-log.txt 2>/dev/null
   _q="battery=$_bat&charging=$(charging)&screen=$SCREEN&version=$VERSION&reason=$1"
   step "check-in ($1): hub"
-  if ! _ip=$(hub_curl -fsS -m 40 -X POST -H "Access-Token: $HUB_TOKEN" -H "ID: $HUB_MAC" \
-      --data-binary @/tmp/dashboard-log.txt -o /tmp/dashboard-reply.env -w '%{remote_ip}' \
-      "$HUB_URL/api/kindle/checkin?$_q"); then
+  _ip=$(hub_post "$_q")
+  _rc=$?
+  # Couldn't resolve, connect or get an answer (curl 6, 7, 28): the network
+  # is down although Wi-Fi says connected. Reset the radio and try again.
+  case $_rc in
+    6|7|28)
+      log "no network (curl $_rc; $(wifi_state)): resetting the radio and retrying"
+      wifi_reset radio
+      if wifi_try 45; then
+        _ip=$(hub_post "$_q")
+        _rc=$?
+      fi
+      ;;
+  esac
+  if [ "$_rc" != 0 ]; then
     log "check-in failed ($1): hub request failed"
     wifi_restore
     return 1
@@ -430,6 +486,22 @@ checkin() {  # $1 reason
   [ "$EXIT" = 1 ] && return 2
   [ -z "$_failed" ] || return 1
   return 0
+}
+
+# Set the wake alarm $1 seconds from now and read it back: if it didn't
+# take, set it again and log that. The backup alarm goes BACKUP_SECS later.
+set_alarm() {
+  echo 0 > "$RTC"
+  echo "+$1" > "$RTC"
+  if [ -z "$(cat "$RTC" 2>/dev/null)" ]; then
+    echo 0 > "$RTC"
+    echo "+$1" > "$RTC"
+    log "alarm didn't set; again: $(cat "$RTC" 2>/dev/null || echo still empty)"
+  fi
+  if [ -n "$RTC_BACKUP" ]; then
+    echo 0 > "$RTC_BACKUP" 2>/dev/null
+    echo "+$(($1 + BACKUP_SECS))" > "$RTC_BACKUP" 2>/dev/null
+  fi
 }
 
 # ------------------------------------------------------------------
@@ -574,15 +646,23 @@ run() {
       sleep "$secs"
       continue
     fi
-    echo 0 > "$RTC"
-    echo "+$secs" > "$RTC"
-    step "suspend for ${secs}s (alarm $(cat "$RTC" 2>/dev/null))"
+    set_alarm "$secs"
+    step "suspend for ${secs}s (alarm $(cat "$RTC" 2>/dev/null), backup $(cat "$RTC_BACKUP" 2>/dev/null))"
     echo mem > /sys/power/state 2>/dev/null
     rc=$?
     # A wake long after the alarm means it was missed (the power button
     # woke us instead): log it, it's how an overnight hang would show.
     late=$(($(date +%s) - now - secs))
     [ "$late" -gt 300 ] && log "woke ${late}s after the alarm (${secs}s)"
+    # The backup alarm fires BACKUP_SECS after the main one: waking that
+    # late means the main one didn't (and its wakealarm may still be set).
+    if [ -n "$RTC_BACKUP" ]; then
+      if [ "$late" -ge $((BACKUP_SECS - 10)) ] && [ "$late" -le 300 ] && [ -z "$(cat "$RTC_BACKUP" 2>/dev/null)" ]; then
+        log "woke on the backup alarm (${late}s late): the main alarm was missed"
+        echo 0 > "$RTC"
+      fi
+      echo 0 > "$RTC_BACKUP" 2>/dev/null
+    fi
     step "awake"
     if [ "$rc" -ne 0 ]; then
       log "suspend failed (rc=$rc): staying awake for ${secs}s"
