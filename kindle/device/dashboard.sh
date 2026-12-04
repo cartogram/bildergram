@@ -7,7 +7,8 @@
 # rendered by the server (date, weather, cinema, phrase, exercise) and
 # downloaded at check-in, plus the Tempelhofer Feld tile that the
 # Kindle draws itself from prebuilt images, with a new countdown every
-# minute. The screen's cards change with the time of day themselves.
+# 5 minutes, and every minute in the last 15 before the Feld opens or
+# closes. The screen's cards change with the time of day themselves.
 #
 # Between updates the Kindle suspends to RAM with Wi-Fi off and wakes
 # on the RTC alarm. It checks in with the hub when the current
@@ -31,7 +32,12 @@ RTC_BACKUP=/sys/class/rtc/rtc0/wakealarm
 [ -w "$RTC_BACKUP" ] && [ -z "$DASHBOARD_RTC" ] || RTC_BACKUP=""
 BACKUP_SECS=60
 EIPS=${EIPS:-/usr/sbin/eips}
-FULL_EVERY=15    # full refresh every N Tempelhof minutes (clears ghosting)
+FULL_EVERY=15    # full refresh every N Tempelhof redraws (clears ghosting)
+# The countdown: in 5-minute steps (rounded up), every minute in the last
+# 15. Each update is a suspend/resume, and ~1,400 a day wore out the
+# battery and (it seems) wifid; this is about a quarter of that.
+CD_STEP=5
+CD_FINE=15
 RETRY_SECS=900   # after a failed check-in, try again at most every 15 minutes
 # The photo frame (Phase 19): a new photo every FRAME_POWER_SECS while
 # plugged in (checking in every FRAME_POWER_CHECKIN_SECS, so the admin
@@ -197,6 +203,18 @@ checkin_due() {  # $1 now
 #  <gauge pair>" for epoch $1. The gauge pair is the previous event's time and
 # the next one's ("1800-0700"): an event's time is the opening (open) or the
 # closing (close) of the hours in its background key.
+# The countdown shown with $1 minutes left, and (CD_WAKE) when it next
+# changes, for the next event at epoch $2 (now: $3, default the clock).
+cd_minutes() {
+  if [ "$1" -gt "$CD_FINE" ]; then
+    _cm=$(( ($1 + CD_STEP - 1) / CD_STEP * CD_STEP ))
+    CD_WAKE=$(( $2 - (_cm - CD_STEP) * 60 ))
+  else
+    _cm=$1
+    CD_WAKE=$(( ${3:-$(date +%s)} / 60 * 60 + 60 ))
+  fi
+}
+
 tempelhof_lookup() {
   awk -v now="$1" '
     function at(kind, bg) { sub(/^[a-z]+_/, "", bg); return kind == "open" ? substr(bg, 1, 4) : substr(bg, 6, 4) }
@@ -508,7 +526,7 @@ set_alarm() {
 # Drawing
 # ------------------------------------------------------------------
 
-# Draw the current screen. Sets WAKE_AT to the next minute when a
+# Draw the current screen. Sets WAKE_AT to the next countdown change when a
 # Tempelhof box is showing. Uses and updates $shown and $since_full.
 draw_screen() {  # $1 now
   _base=$(base_image "$SCREEN" "$SLOT_DAY")
@@ -524,7 +542,7 @@ draw_screen() {  # $1 now
     return
   fi
 
-  # Tempelhof box: a panel per state, a countdown per minute.
+  # Tempelhof box: a panel per state, the countdown (cd_minutes).
   _variant=${_dev#*:}
   _now=$1
   set -- $(tempelhof_lookup "$1")
@@ -552,11 +570,12 @@ draw_screen() {  # $1 now
   fi
   # The countdown follows the state's sentence: its own set and position per state.
   _st=${2%%_*}
-  paste_png "$DIR/tempelhof/$_variant/cd/$_st/$3.png" "$(var CD "$SCREEN" "${_st}_X")" "$(var CD "$SCREEN" "${_st}_Y")"
+  cd_minutes "$3" "$1"
+  paste_png "$DIR/tempelhof/$_variant/cd/$_st/$_cm.png" "$(var CD "$SCREEN" "${_st}_X")" "$(var CD "$SCREEN" "${_st}_Y")"
   since_full=$((since_full + 1))
   # Give the e-ink update time to finish before the CPU stops.
   if [ "$_full" = 1 ]; then sleep 2; else sleep 1; fi
-  WAKE_AT=$(( $(date +%s) / 60 * 60 + 60 ))
+  WAKE_AT=$CD_WAKE
 }
 
 # ------------------------------------------------------------------
@@ -720,7 +739,7 @@ case "$1" in
       set -- $(tempelhof_lookup "$at")
       _gauge=""
       [ -n "$(var GG "$SCREEN" "${2%%_*}_X")" ] && _gauge=", gauge ${2%%_*}/$5 step $(gauge_step "$at" "$4" "$1")/$GAUGE_STEPS"
-      echo "  tempelhof (${_dev#*:}): panel $2, countdown $3 min$_gauge, at TP $(var TP "$SCREEN" X),$(var TP "$SCREEN" Y)"
+      echo "  tempelhof (${_dev#*:}): panel $2, countdown $3 min (shown: $(cd_minutes "$3" "$1" "$at"; echo "$_cm min, next at $(berlin "$CD_WAKE" %H:%M:%S)"))$_gauge, at TP $(var TP "$SCREEN" X),$(var TP "$SCREEN" Y)"
     fi
     if is_frame; then
       echo "  photo frame: $(ls "$DIR/frame" 2>/dev/null | grep -c -- '-half\.png$') photos here, plugged in: $(plugged && echo yes || echo no)"

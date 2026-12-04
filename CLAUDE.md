@@ -139,7 +139,7 @@ There is no test runner. Verify changes with:
   After a failure it waits `RETRY_SECS` (15 min) before trying again. Each check-in downloads the screen's base for today.
 - **Tempelhof box**:
   - The loop pastes `tempelhof/<variant>/panel/<state>.png` (the whole tile, background included) on full redraws (state changes, and every 15 minutes against ghosting).
-  - It pastes `cd/<open|closed>/<minutes>.png` every minute; minutes are rounded up.
+  - It pastes `cd/<open|closed>/<minutes>.png` in 5-minute steps (`CD_STEP`, rounded up: "noch 25 Min" from 25 down to 21), and every minute in the last 15 (`CD_FINE`) before the Feld opens or closes (`cd_minutes`; it also sets the next wake). That's about a quarter of the ~1,400 wakes a day that per-minute updates took, which drained the battery and seem to wedge wifid (issues #2–#4).
   - Where the tile has a gauge (`GG_<screen>_<state>_X`), it pastes `gauge/<state>/<since>-<target>/<step>.png` when the step changes; `tempelhof_lookup` returns the previous event and the pair of times too.
   - The schedule comes from `schedule.txt` (3 years; the build checks it against `getTemplehofStatus`).
 - **Waking**: it sets `/sys/class/rtc/rtc1/wakealarm` to `+N`, then runs `echo mem > /sys/power/state`.
