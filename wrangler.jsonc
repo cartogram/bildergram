@@ -30,6 +30,13 @@
     "crons": ["*/15 * * * *"]
   },
 
+  // Workers Logs (free plan: 200k events a day, kept 3 days): requests and
+  // console.log, e.g. the [fitness] lines for each iPhone post, in the
+  // dashboard's Logs tab, so a failed post can be looked up afterwards.
+  "observability": {
+    "enabled": true
+  },
+
   // Admin SPA — the @cloudflare/vite-plugin maps the built client here
   "assets": {
     "not_found_handling": "single-page-application",

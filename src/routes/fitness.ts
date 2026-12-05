@@ -232,9 +232,17 @@ const text = (body: string, status = 200) =>
   new Response(`${body}\n`, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
 export async function handleFitnessPhone(request: Request, env: AppEnv): Promise<Response> {
-  if (request.method !== "POST") return text("POST only", 405);
+  if (request.method !== "POST") {
+    console.log(`[fitness] ${request.method} refused (POST only)`);
+    return text("POST only", 405);
+  }
   const person = personFor(request, env);
-  if (!person) return text("unauthorized", 401);
+  if (!person) {
+    // Never log the token itself; just whether one came and in which header.
+    const how = request.headers.get("Authorization") ? "Authorization header" : request.headers.get("Access-Token") ? "Access-Token header" : "no token";
+    console.log(`[fitness] unauthorized post (${how}, ${request.headers.get("user-agent") ?? "no user agent"})`);
+    return text("unauthorized", 401);
+  }
 
   const body = (await request.text()).slice(0, 20_000);
   const today = berlinDate();
@@ -268,6 +276,7 @@ export async function handleFitnessPhone(request: Request, env: AppEnv): Promise
   record.lastResult = rejected.length ? `${summary}, ${rejected.length} rejected: ${list("en")}` : summary;
   record.rejected = rejected.slice(0, 20).map((r) => rejectedText(r));
   await writeJson(env, recordKey(person.id), record);
+  console.log(`[fitness] ${person.id}: ${body.length} bytes, ${record.lastResult}`);
 
   if (!parsed.length && rejected.length) {
     return text(`Nichts gespeichert, ${rejected.length} verworfen: ${list("de")}. Erwartet: eine Zeile pro Tag mit Minuten (0–1440), z. B. "${today} 35".`, 400);
