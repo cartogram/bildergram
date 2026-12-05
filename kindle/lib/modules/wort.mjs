@@ -38,8 +38,11 @@ export function entryFor(date, entries = loadEntries(), offset = 0) {
   return rotate(date, entries, offset);
 }
 
-/** The gaps between the German, the article's pill and the English. */
+/** The gap between the German and the article's pill, and the larger one before the English. */
 const GAP = 18;
+const EN_GAP = 28;
+/** The German's line spacing, tighter than the body lead (1.33) since it is large and bold. */
+const LEAD = 1.15;
 const EN = { ...TILE_TYPE.small, ink: TILE_INK.muted };
 const EN_LEAD = Math.round(EN.size * 1.3);
 
@@ -53,10 +56,10 @@ export function layout(box, entry) {
   let out;
   for (let size = TILE_TYPE.heading.size; size >= MIN_SIZE; size -= 2) {
     const lines = wrap(entry.wort, size * 1.07, box.w, 3);
-    const lead = Math.round(size * 1.33);
+    const lead = Math.round(size * LEAD);
     const cut = lines[lines.length - 1].endsWith("…");
     const blockH = Math.round(size * 0.716) + (lines.length - 1) * lead + (entry.artikel ? GAP + PILL.h : 0) +
-      GAP + Math.round(EN.size * 0.716) + (enLines.length - 1) * EN_LEAD;
+      EN_GAP + Math.round(EN.size * 0.716) + (enLines.length - 1) * EN_LEAD;
     out = { size, lead, lines, enLines, blockH, fits: !cut && blockH <= box.h };
     if (out.fits) break;
   }
@@ -86,7 +89,7 @@ export function render(box, entry) {
     svg += pill(cx - w / 2, y + GAP + PILL.above, entry.artikel, { outline: true }).svg;
     y += GAP + PILL.h;
   }
-  y += GAP + Math.round(EN.size * 0.716);
+  y += EN_GAP + Math.round(EN.size * 0.716);
   enLines.forEach((l, i) => {
     svg += text(cx, y + i * EN_LEAD, l, EN, { anchor: "middle" });
   });
