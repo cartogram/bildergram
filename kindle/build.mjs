@@ -15,7 +15,10 @@
 //   - a fallback base per screen ("Keine Verbindung") for when no
 //     screen has been downloaded;
 //   - the "Aktualisiere …" piece shown during a check-in;
-//   - layout.env with the eips paste positions (from screens.mjs).
+//   - layout.env with the eips paste positions (from screens.mjs) and
+//     ASSETS, a fingerprint of the bundle's images and scriptlets: an
+//     over-the-air update (kindle/publish.mjs) carries only the script and
+//     layout.env, so a Kindle takes one only when its ASSETS match.
 // It also checks that every Ausdruck and Präposition fits its card at
 // each size the module draws (Phase 16).
 //
@@ -26,7 +29,9 @@
 // ============================================================
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVICES, device as getDevice } from "./lib/devices.mjs";
 import { W, encodePng, initRenderer, paste, rasterize, rotate, rotatedOrigin, svgOpen } from "./lib/eink.mjs";
@@ -63,6 +68,24 @@ function version() {
   } catch {
     return "dev";
   }
+}
+
+/**
+ * A fingerprint of everything in a bundle that an over-the-air update
+ * doesn't carry: the images and the scriptlets. Not the script and
+ * layout.env (the update itself), nor schedule.txt (rebuilt from today on
+ * every build; the installed one lasts its 3 years).
+ */
+function assetsHash(dir) {
+  const skip = new Set(["dashboard/bin/dashboard.sh", "dashboard/layout.env", "dashboard/schedule.txt"]);
+  const files = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => relative(dir, `${e.parentPath}/${e.name}`))
+    .filter((f) => !skip.has(f))
+    .sort();
+  const h = createHash("sha256");
+  for (const f of files) h.update(`${f}\0`).update(readFileSync(`${dir}/${f}`));
+  return h.digest("hex").slice(0, 12);
 }
 
 /**
@@ -319,13 +342,14 @@ for (const deviceId of Object.keys(DEVICES)) {
     const o = rotatedOrigin({ x, y: 0, w: halfW, h: dev.height }, dev.rotate, canvas);
     env.push(`FRAME_${k}_X=${o.x}`, `FRAME_${k}_Y=${o.y}`);
   }
-  writeFileSync(`${out}/dashboard/layout.env`, env.join("\n") + "\n");
 
   // Device script + scriptlets
   copyFileSync(`${REPO}/kindle/device/dashboard.sh`, `${out}/dashboard/bin/dashboard.sh`);
   for (const name of ["Dashboard.sh", "Dashboard test.sh", "Dashboard log.sh"]) {
     copyFileSync(`${REPO}/kindle/scriptlets/${name}`, `${out}/documents/${name}`);
   }
+  env.push(`ASSETS=${assetsHash(out)}`);
+  writeFileSync(`${out}/dashboard/layout.env`, env.join("\n") + "\n");
   summary.push(`${deviceId} ${dev.width}×${dev.height}: ${pieces} Tempelhof pieces, paste check ${compared}/${compared} identical`);
 }
 

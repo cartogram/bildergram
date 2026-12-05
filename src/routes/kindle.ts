@@ -9,6 +9,13 @@
 //                                          → shell-safe env (SCREEN, CHECKIN_MINUTES, …)
 //   GET  /api/kindle/screen/<id>.png?day=&battery=
 //                                          the screen's base (rotated, for eips)
+//   GET  /api/kindle/release/<dashboard.sh|layout.env>
+//                                          the published loop (updates over the air)
+//
+// Updates over the air: `npm run kindle:publish` puts each Kindle's
+// script and layout.env in R2 (kindle/<device>/release/, with
+// release.json { version, assets, publishedAt }); a check-in from a Kindle
+// on another version gets UPDATE="<version>" and downloads them.
 //
 // Admin endpoints (Authorization: Bearer ADMIN_TOKEN; ?device=kindle_0x,
 // default kindle_01):
@@ -257,6 +264,16 @@ async function renderScreen(env: AppEnv, device: string, config: KindleConfig, p
   });
 }
 
+/** The loop published for a Kindle (kindle/publish.mjs). */
+interface Release {
+  version: string;
+  assets: string;
+  publishedAt: string;
+}
+const releaseKey = (id: string, file: string) => `kindle/${id}/release/${file}`;
+/** Versions go into the shell-safe reply (git describe output). */
+const SAFE_VERSION = /^[A-Za-z0-9._-]{1,40}$/;
+
 /** Berlin calendar date (YYYY-MM-DD) now. */
 const berlinToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Berlin" });
 
@@ -309,6 +326,8 @@ export async function handleKindleDevice(request: Request, env: AppEnv): Promise
       `EXIT=${config.exit ? 1 : 0}`,
       `SERVER_TIME=${nowSec}`,
     ];
+    const release = await readJson<Release>(env, releaseKey(id, "release.json"));
+    if (release && SAFE_VERSION.test(release.version) && release.version !== status.version) lines.push(`UPDATE="${release.version}"`);
     return new Response(lines.join("\n") + "\n", {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
     });
@@ -331,6 +350,13 @@ export async function handleKindleDevice(request: Request, env: AppEnv): Promise
     r.searchParams.set("device", id);
     const res = await fetch(r, { headers: env.RENDERER_TOKEN ? { "x-renderer-token": env.RENDERER_TOKEN } : {} });
     return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "image/png", "cache-control": "no-store" } });
+  }
+
+  const rel = url.pathname.match(/^\/api\/kindle\/release\/(dashboard\.sh|layout\.env)$/);
+  if (rel && request.method === "GET") {
+    const obj = await env.DISPLAY_ASSETS.get(releaseKey(id, rel[1]));
+    if (!obj) return new Response("no release", { status: 404 });
+    return new Response(obj.body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
   }
 
   const m = url.pathname.match(/^\/api\/kindle\/screen\/([a-z]+)\.png$/);

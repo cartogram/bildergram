@@ -20,6 +20,12 @@
 #   dashboard.sh once [EPOCH]          draw the current screen once, no suspend
 #   dashboard.sh plan [EPOCH]          print what would be shown, draw nothing
 #   dashboard.sh checkin               check in with the hub now (Wi-Fi on/off)
+#
+# Updates arrive over the air (kindle/publish.mjs): a check-in reply
+# with UPDATE="<version>" makes the loop download that version's script
+# and layout.env, check them (syntax, version, Kindle, images, a plan-mode
+# run), keep the current pair as *.prev and restart into the new one. A new
+# version that can't check in within 3 tries (or a few starts) rolls back.
 # ============================================================
 
 DIR=${DASHBOARD_DIR:-/mnt/us/dashboard}
@@ -51,7 +57,7 @@ FRAME_MAX_NEW=20   # pieces downloaded per check-in at most (the rest next time)
 # Europe/Berlin as a POSIX rule: the Kindle's own zone setting is unreliable.
 BERLIN_TZ='CET-1CEST,M3.5.0,M10.5.0/3'
 
-. "$DIR/layout.env"   # VERSION SCREENS HOURLY_SCREENS DEFAULT_SCREEN GAUGE_STEPS, DEVICE_*/TP_*/CD_*/GG_*/UPD_* (kindle/build.mjs)
+. "${DASHBOARD_LAYOUT:-$DIR/layout.env}"   # (DASHBOARD_LAYOUT: an update's, for its plan-mode check) VERSION SCREENS HOURLY_SCREENS DEFAULT_SCREEN GAUGE_STEPS, DEVICE_*/TP_*/CD_*/GG_*/UPD_* (kindle/build.mjs)
 [ -f "$DIR/hub.env" ] && . "$DIR/hub.env"   # HUB_URL HUB_TOKEN HUB_MAC (kindle/install.sh)
 
 log() {
@@ -468,7 +474,9 @@ checkin() {  # $1 reason
     wifi_restore
     return 1
   fi
+  UPDATE=""
   . /tmp/dashboard-reply.env
+  pending_ok
 
   # With Wi-Fi off most of the time the Kindle never syncs its clock; use
   # the hub's time (accurate to about a second) when it is off by > 10 s.
@@ -496,14 +504,115 @@ checkin() {  # $1 reason
   fi
   FRAME_NOTE=""
   is_frame && frame_sync
+  UPDATE_READY=""
+  [ -n "$UPDATE" ] && [ "$EXIT" != 1 ] && fetch_update
   wifi_restore
 
   have_base "$SCREEN" "$SLOT_DAY" && LAST_OK=$_now
   save_state
   log "check-in ($1): screen $SCREEN, every ${CHECKIN_MINUTES} min, got:${_got:- none}${_failed:+, failed:$_failed}$FRAME_NOTE, clock drift ${_drift}s, battery ${_bat}%"
   [ "$EXIT" = 1 ] && return 2
+  [ -n "$UPDATE_READY" ] && return 3
   [ -z "$_failed" ] || return 1
   return 0
+}
+
+# ------------------------------------------------------------------
+# Updates over the air
+# ------------------------------------------------------------------
+
+UPDATE_DIR=$DIR/update
+PENDING=$DIR/update.pending   # "<new version> <previous version> <tries>" until it checks in
+SKIP=$DIR/update.skip         # a version that failed here; not tried again
+
+# During a check-in (Wi-Fi up): download version $UPDATE into UPDATE_DIR
+# and check it. Sets UPDATE_READY when it can be applied.
+fetch_update() {
+  [ "$UPDATE" = "$VERSION" ] && return
+  [ "$UPDATE" = "$(cat "$SKIP" 2>/dev/null)" ] && return
+  step "update $UPDATE: download"
+  rm -rf "$UPDATE_DIR"
+  mkdir -p "$UPDATE_DIR"
+  if ! hub_get /api/kindle/release/dashboard.sh "$UPDATE_DIR/dashboard.sh" || ! hub_get /api/kindle/release/layout.env "$UPDATE_DIR/layout.env"; then
+    log "update $UPDATE: download failed (the next check-in tries again)"
+    rm -rf "$UPDATE_DIR"
+    return
+  fi
+  _why=$(update_problem)
+  if [ -n "$_why" ]; then
+    log "update $UPDATE failed: $_why; staying on $VERSION"
+    echo "$UPDATE" > "$SKIP"
+    rm -rf "$UPDATE_DIR"
+    return
+  fi
+  UPDATE_READY=1
+}
+
+# Why the downloaded update can't be applied (nothing when it can).
+update_problem() {
+  sh -n "$UPDATE_DIR/dashboard.sh" 2>/dev/null || { echo "syntax error in the script"; return; }
+  grep -qx "VERSION=$UPDATE" "$UPDATE_DIR/layout.env" || { echo "its layout.env is for another version"; return; }
+  grep -qx "DEVICE_ID=$DEVICE_ID" "$UPDATE_DIR/layout.env" || { echo "its layout.env is for another Kindle"; return; }
+  _a=$(sed -n 's/^ASSETS=//p' "$UPDATE_DIR/layout.env")
+  if [ -z "$ASSETS" ] || [ "$_a" != "$ASSETS" ]; then
+    echo "it needs other images (assets ${ASSETS:-?} here, $_a in the update): install it over USB or SSH"
+    return
+  fi
+  _out=$(DASHBOARD_DIR=$DIR DASHBOARD_LAYOUT="$UPDATE_DIR/layout.env" limit 30 sh "$UPDATE_DIR/dashboard.sh" plan 2>&1)
+  case $_out in
+    "at "*) ;;
+    *) echo "its plan mode failed: $(echo "$_out" | head -n 1)" ;;
+  esac
+}
+
+# Swap in the checked update, keeping the current pair, and restart into it.
+apply_update() {
+  log "updating $VERSION → $UPDATE"
+  mv -f "$DIR/bin/dashboard.sh" "$DIR/bin/dashboard.sh.prev"   # mv, not cp: this shell still reads the old file
+  cp -f "$DIR/layout.env" "$DIR/layout.env.prev"
+  mv -f "$UPDATE_DIR/dashboard.sh" "$DIR/bin/dashboard.sh"
+  chmod +x "$DIR/bin/dashboard.sh"
+  mv -f "$UPDATE_DIR/layout.env" "$DIR/layout.env"
+  rm -rf "$UPDATE_DIR"
+  echo "$UPDATE $VERSION 0" > "$PENDING"
+  restart
+}
+
+restart() {
+  rm -f "$PIDFILE" "$STEP"
+  DASHBOARD_WIFI_WAS=$WIFI_WAS exec sh "$DIR/bin/dashboard.sh" start
+}
+
+# A new version's start or failed check-in ($1, for the log): after 4
+# (a start and 3 failed check-ins) without a good one, roll back.
+pending_tick() {
+  [ -f "$PENDING" ] || return 0
+  read -r _pv _pp _pn < "$PENDING"
+  if [ "$_pv" != "$VERSION" ]; then
+    rm -f "$PENDING"
+    return 0
+  fi
+  _pn=$((${_pn:-0} + 1))
+  if [ "$_pn" -ge 4 ]; then
+    log "update $VERSION failed: no good check-in after $_pn tries (last: $1); rolling back to $_pp"
+    echo "$VERSION" > "$SKIP"
+    rm -f "$PENDING"
+    if [ -f "$DIR/bin/dashboard.sh.prev" ] && [ -f "$DIR/layout.env.prev" ]; then
+      mv -f "$DIR/bin/dashboard.sh.prev" "$DIR/bin/dashboard.sh"
+      mv -f "$DIR/layout.env.prev" "$DIR/layout.env"
+      restart
+    fi
+    log "no previous version kept: staying on $VERSION"
+    return 0
+  fi
+  echo "$_pv $_pp $_pn" > "$PENDING"
+}
+
+# A good check-in: the new version works.
+pending_ok() {
+  [ -f "$PENDING" ] || return 0
+  log "update to $VERSION confirmed by a check-in"
+  rm -f "$PENDING"
 }
 
 # Set the wake alarm $1 seconds from now and read it back: if it didn't
@@ -601,7 +710,7 @@ run() {
   # Let the scriptlet launcher hand the screen back to the library first.
   sleep 4
 
-  WIFI_WAS=$(lipc-get-prop com.lab126.wifid enable 2>/dev/null)
+  WIFI_WAS=${DASHBOARD_WIFI_WAS:-$(lipc-get-prop com.lab126.wifid enable 2>/dev/null)}
   wifi_down
   take_screen
   sleep 3
@@ -609,6 +718,7 @@ run() {
   trap 'log "stopped by signal"; restore_ui; rm -f "$STEP"; exit 0' TERM INT HUP
 
   load_state
+  pending_tick "start"
   started=$(date +%s)
   shown=""
   since_full=$FULL_EVERY
@@ -626,7 +736,11 @@ run() {
     if checkin_due "$now" && [ $((now - last_attempt)) -ge "$RETRY_SECS" ]; then
       last_attempt=$now
       checkin scheduled
-      [ $? = 2 ] && { log "hub asked to exit"; break; }
+      case $? in
+        2) log "hub asked to exit"; break ;;
+        3) apply_update ;;
+        1) pending_tick "a scheduled check-in" ;;
+      esac
       shown=""
       now=$(date +%s)
       resolve_day "$now"
@@ -705,7 +819,11 @@ run() {
       log "woke early (power button): checking in"
       last_attempt=$(date +%s)
       checkin button
-      [ $? = 2 ] && { log "hub asked to exit"; break; }
+      case $? in
+        2) log "hub asked to exit"; break ;;
+        3) apply_update ;;
+        1) pending_tick "a button check-in" ;;
+      esac
       shown=""
     fi
   done
